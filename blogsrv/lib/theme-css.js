@@ -12,6 +12,8 @@ const THEMES = path.join(__dirname, '..', 'themes');
 const LAYOUTS = new Set(['laolv', 'teadoc', 'teabook', 'liumo', 'jianbai', 'vitedoc', 'kangri',
   'corp', 'corp-sujian', 'corp-huojia', 'corp-yeshan', 'corp-zhusha']);
 
+const BLOG_LAYOUTS = ['laolv', 'teabook', 'teadoc', 'liumo', 'jianbai', 'vitedoc'];
+
 
 const LAYOUT_NAMES = {
   laolv: '老吕博客',
@@ -220,4 +222,4 @@ function bundleHash(layout) {
   return hash;
 }
 
-module.exports = { themeCss, themeCssMin, minifyCss, bundleHash, palettes, normKey, DEFAULT_PALETTE, ALIAS, layoutDir, isCorp, blogLayout, LAYOUTS, LAYOUT_NAMES, layoutName };
+module.exports = { themeCss, themeCssMin, minifyCss, bundleHash, palettes, normKey, DEFAULT_PALETTE, ALIAS, layoutDir, isCorp, blogLayout, LAYOUTS, BLOG_LAYOUTS, LAYOUT_NAMES, layoutName };

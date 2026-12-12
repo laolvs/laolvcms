@@ -443,7 +443,7 @@ function adminScope(me) {
 
 
 
-const AUTHOR_OK = /^\/admin(\/(posts|pages|media|cats|tags|comments|blog|member)(\/[\w-]+)?)?\/?$/;
+const AUTHOR_OK = /^\/admin(\/(posts|pages|media|cats|tags|comments|blog|member|appearance)(\/[\w-]+)?)?\/?$/;
 
 const CORP_OK = /^\/admin\/corp(\/[\w-]+)?\/?$/;
 

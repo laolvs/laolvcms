@@ -20,7 +20,7 @@ const AUTHOR_API = new Set([
   'comment/status', 'comment/delete', 'comment/bulk',
   'upload', 'media-alt', 'media-del',
   'preview', 'proxy-image',
-  
+  'layout',
   'ai/suggest',
 ]);
 
@@ -479,9 +479,13 @@ async function handle(ctx) {
       if (!CSS.LAYOUTS.has(key)) {
         return json(res, 400, { ok: false, err: '版式名不对（可用：' + [...CSS.LAYOUTS].join(' / ') + '）' }), true;
       }
-      A.setOption('blog.layout', key);
+      if (scope.role !== 'admin' && CSS.BLOG_LAYOUTS.indexOf(key) < 0) {
+        return json(res, 400, { ok: false, err: '这套版式只能给企业站/专题站用，博客上请从这六套里选' }), true;
+      }
+      const bid = Number(A.blogId()) || 1;
+      A.setOption(D.tenantKey('blog.layout', bid), key);
       D.reload();
-      return json(res, 200, { ok: true, layout: key }), true;
+      return json(res, 200, { ok: true, layout: key, blogId: bid }), true;
     }
 
     if (action === 'option' && req.method === 'POST') {

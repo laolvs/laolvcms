@@ -116,7 +116,7 @@ const MODULES = {
 
       { key: 'i18n', href: '/admin/i18n', label: '多语言', icon: 'globe', group: '内容', minRole: 'admin', kinds: ['blog'] },
       
-      { key: 'appearance', href: '/admin/appearance', label: '主题与色系', icon: 'appearance', group: '外观', minRole: 'admin', kinds: ['blog'] },
+      { key: 'appearance', href: '/admin/appearance', label: '主题与色系', icon: 'appearance', group: '外观', minRole: 'author', kinds: ['blog'] },
       
     ],
   },

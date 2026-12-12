@@ -42,8 +42,34 @@ function options() {
   return o;
 }
 
+const TENANT_NAMES = new Set(['blog.layout']);
+
+let _tidMod = null;
+function tenantId() {
+  try {
+    if (_tidMod === null) _tidMod = require('./blog-host');
+    return Number(_tidMod.blogId()) || 1;
+  } catch (e) { return 1; }
+}
+
+function tenantKey(name, bid) {
+  const b = Number(bid) || 1;
+  return b === 1 ? name : name + '@' + b;
+}
+
 function opt(name, dflt) {
-  const v = options()[name];
+  const o = options();
+  if (name.charCodeAt(0) === 98 && TENANT_NAMES.has(name)) {
+    const bid = tenantId();
+    if (bid > 1) {
+      const tv = o[name + '@' + bid];
+      if (tv !== undefined && tv !== null && tv !== '') return tv;
+      const legacy = o[name.slice(0, name.indexOf('.')) + '.' + bid
+        + name.slice(name.indexOf('.'))];
+      if (legacy !== undefined && legacy !== null && legacy !== '') return legacy;
+    }
+  }
+  const v = o[name];
   return v === undefined || v === null ? (dflt === undefined ? '' : dflt) : v;
 }
 
@@ -590,7 +616,7 @@ module.exports = {
   blogCond: _blogCond,
   metaCond: _metaCond,
   
-  cacheKey,
+  cacheKey, tenantId, tenantKey, TENANT_NAMES,
   listPosts, findBySlug, translations,
   metaBySlug, metaName, metaSlug, listByMeta, topByMeta, categories, tags, allTags, metasOf, factsOf,
   archiveMonths, listByArchive, adjacentOf,

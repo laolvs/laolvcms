@@ -180,6 +180,15 @@ function validSub(sub) {
 function forget(sub) { _cache.delete(String(sub || '').toLowerCase()); }
 
 
+function pickLayout(sub) {
+  const list = require('./theme-css').BLOG_LAYOUTS;
+  const s = String(sub || '');
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return list[h % list.length];
+}
+
+
 function createBlog(o) {
   const d = w();
   const sub = String((o && o.subdomain) || '').toLowerCase().trim();
@@ -187,13 +196,24 @@ function createBlog(o) {
   const cur = blogBySub(sub);
   if (cur) return { ok: true, row: cur, existed: true };
   const now = Math.floor(Date.now() / 1000);
+  let ins;
   try {
-    d.prepare(`INSERT INTO blogs (user_id, subdomain, title, desc, status, created_at)
+    ins = d.prepare(`INSERT INTO blogs (user_id, subdomain, title, desc, status, created_at)
       VALUES (?,?,?,?, 'open', ?)`)
       .run(Number(o.user_id) || 0, sub, String(o.title || sub), String(o.desc || ''), now);
   } catch (e) { return { ok: false, err: e && e.message }; }
   forget(sub);
-  
+
+  try {
+    const bid = Number(ins && ins.lastInsertRowid) || 0;
+    if (bid > 1) {
+      const D = require('./db');
+      require('./admin-db').setOption(D.tenantKey('blog.layout', bid), pickLayout(sub));
+    }
+  } catch (e) {
+    console.error('[createBlog] 分配版式失败 ' + sub + '：' + (e && e.message));
+  }
+
   _ucache.clear();
   return { ok: true, row: blogBySub(sub), existed: false };
 }

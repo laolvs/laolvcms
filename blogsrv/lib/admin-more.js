@@ -431,9 +431,11 @@ ${notice('info', `中文原文 ${total} 篇。下表是各语言已发布的译�
 }
 
 
-function appearancePage() {
+function appearancePage(o) {
   const CSS = require('./theme-css');
   const T = require('./theme');
+  const isAdmin = String((o && o.adminRole) || '') === 'admin'
+    || String((o && o.me && o.me.role) || '') === 'admin';
   const cur = T.fallback();
   const list = T.list();
 
@@ -484,7 +486,8 @@ function appearancePage() {
     },
   };
   const curLayout = CSS.layoutDir(D.opt('blog.layout', '') || 'laolv');
-  const layoutCards = [...CSS.LAYOUTS].map(k => {
+  const layoutKeys = isAdmin ? [...CSS.LAYOUTS] : CSS.BLOG_LAYOUTS.slice();
+  const layoutCards = layoutKeys.map(k => {
     const info = LAYOUT_INFO[k] || { desc: '' };
     const name = CSS.layoutName(k);          
     const on = k === curLayout;
@@ -517,6 +520,7 @@ function appearancePage() {
   </div>
 </section>
 
+${isAdmin ? `
 <section class="acard">
   <div class="acard-h">
     <h2>默认色系</h2>
@@ -545,6 +549,17 @@ function appearancePage() {
     <button class="abtn" id="saveSideOpt">保存</button>
   </div>
 </section>
+` : `
+<section class="acard">
+  <div class="acard-h"><h2>默认色系与侧栏</h2></div>
+  <div class="acard-b">
+    <p class="amuted" style="margin:0;line-height:1.75">
+      这两项属于<b>站点级设置</b>（全站共用一份色系），要改请找站长。
+      上面那个「版式」是你自己的，随时可以换。
+    </p>
+  </div>
+</section>
+`}
 `;
   return { title: '外观', active: 'appearance', body, currentPath: '/admin/appearance' };
 }
