@@ -50,6 +50,23 @@ docker compose --profile core --profile blog up -d     # 只做博客
 
 ---
 
+## 四款产品各自的入口
+
+根下这四个目录是**每款产品的入口**：点进去有这一款的模块组合、安装方式（单包 / 源码 / 装到已有站上）、
+独有能力、以及踩过的坑。代码不在这些目录里 —— 四款共用一份内核，各自的差别只有一个 `modules` 数组。
+
+| 目录 | 产品 | 代码本体 | 单包 |
+|---|---|---|---|
+| [`blog/`](blog/) | laolvblog · 博客 | [`blogsrv/`](blogsrv) + [`shared/`](shared) | `laolv-blog-1.1.0.tgz` |
+| [`forum/`](forum/) | laolvforum · 论坛 | [`bbssrv/`](bbssrv)（后台壳复用 `blogsrv/`） | `laolv-forum-1.1.0.tgz` |
+| [`stat/`](stat/) | laolvstat · 统计 | [`stat2/`](stat2)（后台壳复用 `blogsrv/`） | `laolv-stat-1.1.0.tgz` |
+| [`corp/`](corp/) | laolvcom · 企业站 | [`blogsrv/`](blogsrv)（与博客同一内核，模块不同） | `laolv-corp-1.1.0.tgz` |
+
+**为什么不在每个目录里放一份完整源码**：那样四份 `blogsrv` 会立刻分叉 —— 登录、媒体库、
+分类标签、后台框架各改一遍，改一处忘三处，正是这个项目一开始要解决的问题。
+
+---
+
 ## 目录
 
 ```
