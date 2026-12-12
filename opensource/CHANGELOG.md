@@ -8,6 +8,27 @@
 
 ---
 
+## 1.1.0 资产重发（2026-12-12）
+
+发布地址从 `ye-cha/laolv-cms` 迁到 `laolvs/laolvcms`，v1.1.0 的九个资产**重新生成**。
+
+**装的人需要知道的三件事**：
+
+- **sha256 全变了**，以 Release 上的 `manifest.json` 为准。旧清单（`d3f9291d` 那一版）已作废。
+  已下载过旧包的人请重新下载 —— 旧包的 `channels/catalog.json` 里写的是旧地址，装频道会 404。
+- **包变干净了**：上一版打包直接把本地工作目录压进去，混进了 33 个调试残留
+  （27 张 `preview-*.png`、3 张 `_sb-*.png`、`_p_ck.txt` 这类 cookie 文件）。
+  所以 **stat 包从 17MB 降到 7.2MB**，channel-stat 从 9.4MB 降到 0.4MB —— 少的全是截图，
+  代码一个文件没少（旧 642 项 → 新 609 项，差的 33 项全在上述清单里）。
+- `CHANNELS_BASE` 与 `catalog.json` 里的四个频道包地址已指向新仓库。装过旧包的站，
+  把 `.env` 里的 `CHANNELS_BASE` 改成 `https://github.com/laolvs/laolvcms/releases/download/v1.1.0/`
+  即可，不必重装。
+
+**有意不动**：`opensource/package.json` 的 `name`（不是地址）、
+本文件下面对 1.0.1 那条历史记录里的 `laolv-cms-1.0.1.tgz`（改了就篡改历史）。
+
+---
+
 ## 1.1.0 — 2026-12-11
 
 **这一版拆成四个能各自安装的项目，并且装完一个就能在后台装另外三个。**
