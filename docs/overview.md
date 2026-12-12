@@ -58,4 +58,4 @@ docker compose up -d
 
 当前文档对应 **1.1.0**。代码是 **MIT** 许可：商用、修改、再发布都可以，只要求保留版权声明；不提供担保。
 
-源码、发行包、变更记录都在 [github.com/ye-cha/laolv-cms](https://github.com/ye-cha/laolv-cms)。
+源码、发行包、变更记录都在 [github.com/laolvs/laolvcms](https://github.com/laolvs/laolvcms)。

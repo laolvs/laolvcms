@@ -62,5 +62,5 @@ MIT 只限制一件与名字有关的事：**不能用作者的名义为你的�
 
 有问题去论坛的「程序讨论」版块，带上版本号（`1.1.0`）：
 
-- 源码与发行包：<https://github.com/ye-cha/laolv-cms>
-- 问题与建议：<https://github.com/ye-cha/laolv-cms/issues>
+- 源码与发行包：<https://github.com/laolvs/laolvcms>
+- 问题与建议：<https://github.com/laolvs/laolvcms/issues>

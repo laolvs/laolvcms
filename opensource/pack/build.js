@@ -142,7 +142,7 @@ function installOverlay(ch) {
           LAOLV_UID: '${LAOLV_UID:-1000}',
           LAOLV_GID: '${LAOLV_GID:-1000}',
           CHANNEL_ADMIN_KEY: '${CHANNEL_ADMIN_KEY}',
-          CHANNELS_BASE: '${CHANNELS_BASE:-https://github.com/ye-cha/laolv-cms/releases/download/v' + VERSION + '/}',
+          CHANNELS_BASE: '${CHANNELS_BASE:-https://github.com/laolvs/laolvcms/releases/download/v' + VERSION + '/}',
         },
         volumes: [
           '/var/run/docker.sock:/var/run/docker.sock',
@@ -276,7 +276,7 @@ function envFor(ch) {
   L.push('');
   L.push('# ── 在线安装其他频道 ───────────────────────────────────────────────');
   L.push('# 频道包的下载基址。私有镜像/内网离线时改成本地目录或内网地址。');
-  L.push('CHANNELS_BASE=https://github.com/ye-cha/laolv-cms/releases/download/v' + VERSION + '/');
+  L.push('CHANNELS_BASE=https://github.com/laolvs/laolvcms/releases/download/v' + VERSION + '/');
   L.push('');
   L.push('# ── 其他频道的地址（现在不用改；在线装上那个频道后才生效）─────────');
   for (const k of ORDER) {
@@ -439,7 +439,7 @@ function channelsCatalog(all) {
       key: k,
       name: ch.name,
       asset,
-      url: 'https://github.com/ye-cha/laolv-cms/releases/download/v' + VERSION + '/' + asset,
+      url: 'https://github.com/laolvs/laolvcms/releases/download/v' + VERSION + '/' + asset,
       sha256: (all && all[k]) || '',
       services: ch.services.map(s => s.name),
       modules: MODULES_OF[k],
