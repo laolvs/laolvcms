@@ -12,6 +12,10 @@ data/*
 # 论坛的「关于 / 隐私政策 / 服务条款」三页占位文件随包发布（2026-12-11）
 !data/pages/
 !data/pages/*.html
+# 各频道自己的运行数据目录（根级 data/* 只挡得住根，挡不住 blogsrv/data/ 这种）
+*/data/*
+!*/data/.gitkeep
+
 uploads/
 *.db
 *.sqlite
