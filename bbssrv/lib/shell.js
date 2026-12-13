@@ -1,4 +1,4 @@
-/* AUTO-GENERATED from shared/shell.js (8804e1d98d37) — 不要直接改这个文件，改 shared/shell.js 后跑 node shared/gen-shell.js */
+/* AUTO-GENERATED from shared/shell.js (9df9ba98a794) — 不要直接改这个文件，改 shared/shell.js 后跑 node shared/gen-shell.js */
 'use strict';
 
 const CH = require('./chrome');
@@ -47,7 +47,7 @@ function head(o) {
   if (opt.jsonld) out.push(`<script type="application/ld+json">${opt.jsonld}</script>`);
 
   
-  out.push(T.boot());
+  out.push(T.boot(opt.palette || opt.theme));
 
   if (opt.css && opt.css.full) out.push(opt.css.full);
   else if (opt.css && opt.css.href) out.push(`<link rel="stylesheet" href="${esc(opt.css.href)}">`);

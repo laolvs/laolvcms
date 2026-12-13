@@ -1,4 +1,4 @@
-/* AUTO-GENERATED from shared/theme.js (d31b646d2a03) — 不要直接改这个文件，改 shared/theme.js 后跑 node shared/gen-shell.js */
+/* AUTO-GENERATED from shared/theme.js (1ee8a7be6056) — 不要直接改这个文件，改 shared/theme.js 后跑 node shared/gen-shell.js */
 'use strict';
 
 
@@ -76,8 +76,12 @@ const COOKIE_DOMAIN_JS = 'function dom(){var h=location.hostname,p=h.split(".");
   + 'return ";domain=."+base;}';
 
 
-function boot() {
-  return '<script>!function(){var d=' + JSON.stringify(fallback())
+function boot(cur) {
+  let base = null;
+  try {
+    if (cur && KINDS.has(String(cur))) base = String(cur);
+  } catch (e) { base = null; }
+  return '<script>!function(){var d=' + JSON.stringify(base || fallback())
     + ',k=' + JSON.stringify(KEYS)
     + ',m=document.cookie.match(/(?:^|;\\s*)' + COOKIE + '=([^;]*)/)'
     + ',v=m?decodeURIComponent(m[1]):""'

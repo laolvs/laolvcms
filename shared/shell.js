@@ -46,7 +46,7 @@ function head(o) {
   if (opt.jsonld) out.push(`<script type="application/ld+json">${opt.jsonld}</script>`);
 
   
-  out.push(T.boot());
+  out.push(T.boot(opt.palette || opt.theme));
 
   if (opt.css && opt.css.full) out.push(opt.css.full);
   else if (opt.css && opt.css.href) out.push(`<link rel="stylesheet" href="${esc(opt.css.href)}">`);

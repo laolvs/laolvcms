@@ -48,7 +48,7 @@ const TENANT_PFX = 'corp.';
 const TENANT_GLOBAL = new Set(['corp.forms_version']);
 
 
-const TENANT_NAMES = new Set(['blog.layout']);
+const TENANT_NAMES = new Set(['blog.layout', 'blog.palette']);
 
 let _tidMod = null;
 

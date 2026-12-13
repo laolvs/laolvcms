@@ -20,7 +20,7 @@ const AUTHOR_API = new Set([
   'comment/status', 'comment/delete', 'comment/bulk',
   'upload', 'media-alt', 'media-del',
   'preview', 'proxy-image',
-  'layout',
+  'layout', 'palette',
   'ai/suggest',
 ]);
 
@@ -453,6 +453,13 @@ async function handle(ctx) {
       const key = String(b.palette || '').trim();
       const T = require('./theme');
       if (!T.KINDS.has(key)) return json(res, 400, { ok: false, err: '色系名不对' }), true;
+
+      const bid = Number(A.blogId()) || 1;
+      if (scope.role !== 'admin' && bid > 1) {
+        A.setOption(D.tenantKey('blog.palette', bid), key);
+        D.reload();
+        return json(res, 200, { ok: true, palette: key, blogId: bid, local: true }), true;
+      }
 
       let r;
       try {

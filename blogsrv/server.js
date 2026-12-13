@@ -61,7 +61,17 @@ const BUILD = String(Date.now()).slice(-8);
 const PALETTE_ENV = process.env.PALETTE || 'laolv';
 function currentTheme() {
   const v = String(D.opt('blog.palette', '') || D.opt('blog.theme', '') || '').trim();
-  return CSS.normKey(v) || CSS.normKey(PALETTE_ENV);
+  if (v) return CSS.normKey(v);
+  /* 2026-12-13：一个站**没有**显式色系时，要沿用全站默认（data/theme.json），
+     不能直接掉到 PALETTE_ENV。原来 normKey('') 会返回基准色 laolv，
+     于是站长在后台挑的"默认色系"对没配过的站根本不起作用 —— 单站部署上
+     表现为"后台选了墨色，前台还是蓝的"。租户化之后这条更要紧：
+     389 个子站里总有几个没配色，它们该跟着全站默认走。 */
+  try {
+    const t = require('./lib/theme').fallback();
+    if (t) return CSS.normKey(t);
+  } catch (e) {  }
+  return CSS.normKey(PALETTE_ENV);
 }
 
 function paletteFor(me, url) {

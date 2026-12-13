@@ -436,7 +436,8 @@ function appearancePage(o) {
   const T = require('./theme');
   const isAdmin = String((o && o.adminRole) || '') === 'admin'
     || String((o && o.me && o.me.role) || '') === 'admin';
-  const cur = T.fallback();
+  const bid = Number(A.blogId()) || 1;
+  const cur = isAdmin ? T.fallback() : (T.KINDS.has(D.opt('blog.palette', '')) ? D.opt('blog.palette', '') : T.fallback());
   const list = T.list();
 
   
@@ -520,11 +521,13 @@ function appearancePage(o) {
   </div>
 </section>
 
-${isAdmin ? `
+${`
 <section class="acard">
   <div class="acard-h">
-    <h2>默认色系</h2>
-    <p class="amuted">选完点「应用」。应用后七个频道同时换色，访客看到的初始色就是这个。</p>
+    <h2>色系</h2>
+    <p class="amuted">${isAdmin
+      ? '选完点「应用」。应用后七个频道同时换色，访客看到的初始色就是这个。'
+      : '选完点「应用」。只影响你这个博客，别的站不受影响，全站默认色系也不动。'}</p>
   </div>
   <div class="acard-b">
     <div class="athemes athemes-pal">${cards}</div>
@@ -539,6 +542,7 @@ ${isAdmin ? `
   </div>
 </section>
 
+${isAdmin ? `
 <section class="acard">
   <div class="acard-h"><h2>侧栏与列表</h2></div>
   <div class="acard-b">
@@ -551,15 +555,17 @@ ${isAdmin ? `
 </section>
 ` : `
 <section class="acard">
-  <div class="acard-h"><h2>默认色系与侧栏</h2></div>
+  <div class="acard-h"><h2>侧栏与列表</h2></div>
   <div class="acard-b">
     <p class="amuted" style="margin:0;line-height:1.75">
-      这两项属于<b>站点级设置</b>（全站共用一份色系），要改请找站长。
-      上面那个「版式」是你自己的，随时可以换。
+      侧栏条数属于<b>站点级设置</b>（全站共用一份），要改请找站长。
+      上面那两块 —— 版式与色系 —— 都是你自己的，随时可以换。
     </p>
   </div>
 </section>
 `}
+`
+}
 `;
   return { title: '外观', active: 'appearance', body, currentPath: '/admin/appearance' };
 }

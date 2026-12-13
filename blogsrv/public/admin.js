@@ -434,7 +434,12 @@
         try {
           const r = await api('palette', { palette: sel.value });
 
-          
+          if (r && r.local) {
+            toast(`已切到「${name}」，只影响你这个博客`);
+            setTimeout(() => location.reload(), 900);
+            return;
+          }
+
           const box = $('#paletteSync');
           if (box && r && Array.isArray(r.channels) && r.channels.length) {
             const bad = r.channels.filter(x => !x.ok);

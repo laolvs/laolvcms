@@ -200,6 +200,23 @@ function pickLayout(sub) {
   return list[h % list.length];
 }
 
+const PALETTE_MATCH = {
+  laolv: ['cyan', 'amber', 'violet'],
+  teabook: ['tea', 'warmpaper', 'amber'],
+  teadoc: ['cyan', 'slate', 'tea'],
+  liumo: ['paper', 'warmpaper', 'violet'],
+  jianbai: ['ink', 'paper', 'slate'],
+  vitedoc: ['slate', 'violet', 'cyan'],
+};
+
+function pickPalette(sub, layout) {
+  const group = PALETTE_MATCH[String(layout || '')] || ['cyan'];
+  const s = String(sub || '') + '#pal';
+  let h = 7;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+  return group[h % group.length];
+}
+
 
 function createBlog(o) {
   const d = w();
@@ -221,11 +238,14 @@ function createBlog(o) {
     const bid = Number(ins && ins.lastInsertRowid) || 0;
     if (bid > 1) {
       const D = require('./db');
-      require('./admin-db').setOption(D.tenantKey('blog.layout', bid), pickLayout(sub));
+      const ADB = require('./admin-db');
+      const lay = pickLayout(sub);
+      ADB.setOption(D.tenantKey('blog.layout', bid), lay);
+      ADB.setOption(D.tenantKey('blog.palette', bid), pickPalette(sub, lay));
     }
   } catch (e) {
     
-    console.error('[createBlog] 分配版式失败 ' + sub + '：' + (e && e.message));
+    console.error('[createBlog] 分配版式/色系失败 ' + sub + '：' + (e && e.message));
   }
 
   _ucache.clear();
@@ -330,6 +350,7 @@ module.exports = {
   baseDomain, AGG_SUB, RESERVED, validSub,
   ensure, hostOf, shape, resolve, resolveAsync, lookupUser,
   blogBySub, blogById, blogOfUser, listBlogs, createBlog, forget, recentAcrossBlogs,
+  pickLayout, pickPalette,
   countAcrossBlogs,
   blogId, isAgg, current, currentOrigin, runWith,
   DB_FILE,

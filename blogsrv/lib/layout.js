@@ -949,6 +949,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')close();});
     title, desc,
     canonical: canon,
     noindex: !!ctx.noindex,
+    palette: ctx.palette || ctx.theme,
     
     icons: siteIcons(),
     manifest: '/site.webmanifest',

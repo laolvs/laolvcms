@@ -75,8 +75,12 @@ const COOKIE_DOMAIN_JS = 'function dom(){var h=location.hostname,p=h.split(".");
   + 'return ";domain=."+base;}';
 
 
-function boot() {
-  return '<script>!function(){var d=' + JSON.stringify(fallback())
+function boot(cur) {
+  let base = null;
+  try {
+    if (cur && KINDS.has(String(cur))) base = String(cur);
+  } catch (e) { base = null; }
+  return '<script>!function(){var d=' + JSON.stringify(base || fallback())
     + ',k=' + JSON.stringify(KEYS)
     + ',m=document.cookie.match(/(?:^|;\\s*)' + COOKIE + '=([^;]*)/)'
     + ',v=m?decodeURIComponent(m[1]):""'
