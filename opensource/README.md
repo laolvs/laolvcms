@@ -91,6 +91,49 @@ docker compose up -d --build
 
 `data/` 与 `.env` 全程不动。
 
+## 发布纪律：仓库与生产必须一致
+
+**规则**：本仓库就是源。线上跑的代码与这里不一致时，**以这里为准** ——
+要么把线上的改动搬进仓库，要么把线上多出来的删掉，不允许两套并行。
+
+这不是洁癖。1.1.0 之前就吃过一次：线上已经把登录页做成九种语言、企业站做了
+频道首页、博客集做了 `/latest` 分页信息流、还接了七类落地页路由，
+仓库里一个都没有。结果**发出去的包和作者自己跑的站不是同一个程序**，
+装的人看不到这些功能，作者也说不清差在哪。
+
+### 自检怎么跑
+
+```bash
+# 1) 在生产机上打个快照（排除运行数据、备份、开发脚本）
+cd /opt/chake-blog && tar czf /tmp/prod.tgz \
+  --exclude=data --exclude='*.bak*' --exclude=node_modules \
+  --exclude=tools --exclude=public/avatars --exclude=public/uploads .
+
+# 2) 拉回来解开
+scp 服务器:/tmp/prod.tgz . && mkdir -p prod && tar xzf prod.tgz -C prod
+
+# 3) 比
+npm run drift -- --prod ./prod --verbose
+```
+
+一致时输出 `✓ 一致`，退出码 0；不一致逐条列出「只在生产有 / 只在仓库有 /
+内容不同（带首次差异行号）」，退出码 1。
+
+### 判定口径
+
+比对前两边都过一遍 `pack/strip-comments.js`（仓库按约定存去注释版，线上是带注释
+源码），再丢掉空行、行尾空白、自动生成文件的哈希头 —— 这四样不算差异。
+剩下还有不同，就是**代码真的不同**。
+
+以下不参与比对，也不需要改：
+
+| 豁免 | 为什么 |
+|---|---|
+| `data/`、`public/uploads/`、`public/avatars/` | 运行数据，每个部署天然不同 |
+| `node_modules/` | 按 `package.json` 装 |
+| `tools/` | 开发/运维一次性脚本，不在服务启动路径上 |
+| `*.bak*`、`.release.json`、`*.log` | 手工备份与部署标记 |
+
 ## 目录
 
 ```

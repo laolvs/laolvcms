@@ -6,5 +6,10 @@
   "license": "MIT",
   "engines": {
     "node": ">=22"
+  },
+  "scripts": {
+    "strip": "node pack/strip-comments.js --apply",
+    "drift": "node pack/check-drift.js",
+    "pack": "node pack/pack-release.js"
   }
 }
