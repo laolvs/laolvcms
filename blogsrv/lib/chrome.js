@@ -1,19 +1,19 @@
-/* AUTO-GENERATED from shared/nav.json (0ce81bd1c64d) + shared/chrome.js (fa1750927040) — 不要直接改这个文件，改 shared/nav.json / shared/chrome.js 后跑 node shared/gen-nav.js */
+/* AUTO-GENERATED from shared/nav.json (0ce81bd1c64d) + shared/chrome.js (cf054bb43c4c) — 不要直接改这个文件，改 shared/nav.json / shared/chrome.js 后跑 node shared/gen-nav.js */
 'use strict';
 
 const CHANNELS = require('./nav.data.json').channels;
 
 
 const CH_TEXT = {
-  zh: { menu: '菜单', site: '本站', ch: '频道', search: '搜索', foot: '页脚' },
-  tw: { menu: '選單', site: '本站', ch: '頻道', search: '搜尋', foot: '頁腳' },
-  en: { menu: 'Menu', site: 'This site', ch: 'Channels', search: 'Search', foot: 'Footer' },
-  ja: { menu: 'メニュー', site: 'このサイト', ch: 'チャンネル', search: '検索', foot: 'フッター' },
-  ko: { menu: '메뉴', site: '이 사이트', ch: '채널', search: '검색', foot: '푸터' },
-  fr: { menu: 'Menu', site: 'Ce site', ch: 'Canaux', search: 'Rechercher', foot: 'Pied de page' },
-  es: { menu: 'Menú', site: 'Este sitio', ch: 'Canales', search: 'Buscar', foot: 'Pie de página' },
-  ru: { menu: 'Меню', site: 'Этот сайт', ch: 'Каналы', search: 'Поиск', foot: 'Подвал' },
-  ar: { menu: 'القائمة', site: 'هذا الموقع', ch: 'القنوات', search: 'بحث', foot: 'تذييل الصفحة' },
+  zh: { menu: '菜单', site: '本站', ch: '频道', search: '搜索', foot: '页脚', all: '全部', searchCh: '在其它频道搜索' },
+  tw: { menu: '選單', site: '本站', ch: '頻道', search: '搜尋', foot: '頁腳', all: '全部', searchCh: '在其它頻道搜尋' },
+  en: { menu: 'Menu', site: 'This site', ch: 'Channels', search: 'Search', foot: 'Footer', all: 'All', searchCh: 'Search other channels' },
+  ja: { menu: 'メニュー', site: 'このサイト', ch: 'チャンネル', search: '検索', foot: 'フッター', all: 'すべて', searchCh: '他のチャンネルで検索' },
+  ko: { menu: '메뉴', site: '이 사이트', ch: '채널', search: '검색', foot: '푸터', all: '전체', searchCh: '다른 채널 검색' },
+  fr: { menu: 'Menu', site: 'Ce site', ch: 'Canaux', search: 'Rechercher', foot: 'Pied de page', all: 'Tout', searchCh: 'Rechercher dans les autres canaux' },
+  es: { menu: 'Menú', site: 'Este sitio', ch: 'Canales', search: 'Buscar', foot: 'Pie de página', all: 'Todo', searchCh: 'Buscar en otros canales' },
+  ru: { menu: 'Меню', site: 'Этот сайт', ch: 'Каналы', search: 'Поиск', foot: 'Подвал', all: 'Все', searchCh: 'Поиск по другим каналам' },
+  ar: { menu: 'القائمة', site: 'هذا الموقع', ch: 'القنوات', search: 'بحث', foot: 'تذييل الصفحة', all: 'الكل', searchCh: 'البحث في القنوات الأخرى' },
 };
 function chText(lang) { return CH_TEXT[lang] || CH_TEXT.zh; }
 
@@ -150,7 +150,7 @@ function bar(current, opts) {
   const html = o.sep === false
     ? LIST.map(link).join('')
     : LIST.map(link).join(sep);
-  return `<nav class="${esc(cls)}" aria-label="${esc(lang === 'en' ? 'Channels' : '频道')}">${html}</nav>`;
+  return `<nav class="${esc(cls)}" aria-label="${esc(chText(lang).ch)}">${html}</nav>`;
 }
 
 function footerLinks(current, opts) {
@@ -258,7 +258,7 @@ document.addEventListener('keydown',function(e){if(e.key==='Escape')close(null);
 
   
   const chGroup = chs && !grid
-    ? `<div class="wap-nav-sep">${esc(lang === 'en' ? 'Channels' : '频道')}</div>
+    ? `<div class="wap-nav-sep">${esc(chText(lang).ch)}</div>
     <nav class="wap-nav-list" aria-label="${esc(chText(lang).ch)}">${chs}</nav>`
     : '';
 
@@ -301,7 +301,7 @@ function searchTabs(o) {
   })();
   const searchBase = (ch) => (SEARCH_AT[ch.key] ? baseOf({ href: SEARCH_AT[ch.key] }) : baseOf(ch));
   const blogBase = searchBase(LIST.find(c => c.key === 'blog') || { href: '/' });
-  const rows = [{ key: 'all', label: lang === 'en' ? 'All' : '全部', href: `${blogBase}search?q=${qq}&ch=all` }];
+  const rows = [{ key: 'all', label: chText(lang).all, href: `${blogBase}search?q=${qq}&ch=all` }];
   for (const ch of LIST) {
     if (allowed.indexOf(ch.key) < 0) continue;
     if (SEARCHABLE.indexOf(ch.key) < 0) continue;
@@ -318,7 +318,7 @@ function searchTabs(o) {
       + (on ? ' aria-current="page"' : '') + `>${esc(r.label)}</a>`;
   }).join('');
 
-  return `<nav class="search-ch" aria-label="${esc(lang === 'en' ? 'Search other channels' : '在其它频道搜索')}">${items}</nav>`;
+  return `<nav class="search-ch" aria-label="${esc(chText(lang).searchCh)}">${items}</nav>`;
 }
 
 

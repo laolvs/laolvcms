@@ -25,6 +25,10 @@ function match(pathname, opts) {
   
   if (!segs.length) {
     
+    let channelHome = false;
+    try { channelHome = String(D.opt('corp.channel_home', '0') || '0') === '1'; } catch (e) { channelHome = false; }
+    if (channelHome && !(opts && opts.noChannel)) return { kind: 'corp_channel' };
+
     let demoHome = false;
     try { demoHome = String(D.opt('corp.demo_home', '0') || '0') === '1'; } catch (e) { demoHome = false; }
     if (demoHome) return { kind: 'corp_demo_index' };
@@ -32,6 +36,22 @@ function match(pathname, opts) {
   }
 
   const head = segs[0].toLowerCase();
+
+  
+  if (head === 'company') {
+    if (segs.length !== 1) return { kind: '404' };
+    let ch = false;
+    try { ch = String(D.opt('corp.channel_home', '0') || '0') === '1'; } catch (e) { ch = false; }
+    return ch ? { kind: 'corp_redirect', location: R.prefix('') + '/' } : { kind: 'corp_channel' };
+  }
+
+  
+  if (head === 'home') {
+    if (segs.length !== 1) return { kind: '404' };
+    let ch = false;
+    try { ch = String(D.opt('corp.channel_home', '0') || '0') === '1'; } catch (e) { ch = false; }
+    return ch ? { kind: 'corp_home' } : { kind: 'corp_redirect', location: R.prefix('') + '/' };
+  }
 
   
   if (head === 'demo') {
@@ -43,7 +63,7 @@ function match(pathname, opts) {
     if (!CT.THEMES.some(t => t.key === want)) return { kind: '404' };
 
     const rest = '/' + segs.slice(2).join('/');
-    const inner = match(rest, opts);
+    const inner = match(rest, { ...(opts || {}), noChannel: true });
     if (!inner || String(inner.kind || '') === '404') return { kind: '404' };
     return { ...inner, demoTheme: want };
   }
@@ -164,6 +184,12 @@ function render(route, lang, url, ctx) {
     }
     case 'corp_list':
       return finish(V.listPage({ ...base, corpType: route.corpType, catId: route.catId || 0, page: route.page || 1 }));
+    case 'corp_channel':
+      
+      return finish(require('./corp-channel').indexPage(base));
+    case 'corp_redirect':
+      
+      return route.location ? { redirect: route.location, noindex: true } : { kind: '404' };
     case 'corp_single': {
       const it = C.bySlug(route.slug, route.corpType);
       if (!it) return { kind: '404' };

@@ -1,5 +1,9 @@
 'use strict';
 
+
+const LANDING_ON = String(process.env.CH_LANDING || '') === '1';
+const SEG_PAGES = new Set(['chaqi', 'chachang', 'chadian', 'chaguan', 'chalou', 'chahuosuo', 'charen']);
+
 const RESERVED = new Set([
   'login', 'register', 'user', 'admin', 'feed', 'sitemap.xml', 'search', 'healthz',
   'page', 'category', 'tag', 'archives', 'themes', 'plugins', 'uploads', 'install',
@@ -18,6 +22,11 @@ const RESERVED = new Set([
   'member',
 ]);
 
+
+if (LANDING_ON) {
+  for (const w of ['pricing', 'upgrade', 'order', ...SEG_PAGES]) RESERVED.add(w);
+}
+
 function resolve(path, query, langs) {
   const segs = String(path || '').split('/').filter(s => s !== '');
   const q = query || new URLSearchParams();
@@ -34,6 +43,27 @@ function resolve(path, query, langs) {
     const r = resolve('/' + segs.slice(1).join('/'), q, langs);
     r.lang = head;
     return r;
+  }
+
+  
+  if (LANDING_ON) {
+    if (head === 'pricing') return { kind: 'pricing' };
+    if (head === 'upgrade') {
+      const no = String(segs[1] || '').trim().toUpperCase();
+      if (!no) {
+        return {
+          kind: 'upgrade',
+          kindArg: String(q.get('kind') || '').toLowerCase(),
+          site: String(q.get('site') || ''),
+        };
+      }
+      if (!/^CK\d{8}-[0-9A-F]{6}$/.test(no)) return { kind: '404' };
+      const act = String(segs[2] || '').toLowerCase();
+      if (!act) return { kind: 'order', no };
+      if (act === 'proof') return { kind: 'order_proof', no };
+      return { kind: '404' };
+    }
+    if (SEG_PAGES.has(head)) return { kind: 'segment', slug: head };
   }
 
   if (head === 'category' || head === 'tag') {

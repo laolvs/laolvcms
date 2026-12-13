@@ -42,9 +42,16 @@ function options() {
   return o;
 }
 
+
+const TENANT_PFX = 'corp.';
+
+const TENANT_GLOBAL = new Set(['corp.forms_version']);
+
+
 const TENANT_NAMES = new Set(['blog.layout']);
 
 let _tidMod = null;
+
 function tenantId() {
   try {
     if (_tidMod === null) _tidMod = require('./blog-host');
@@ -59,14 +66,23 @@ function tenantKey(name, bid) {
 
 function opt(name, dflt) {
   const o = options();
-  if (name.charCodeAt(0) === 98 && TENANT_NAMES.has(name)) {
-    const bid = tenantId();
-    if (bid > 1) {
-      const tv = o[name + '@' + bid];
-      if (tv !== undefined && tv !== null && tv !== '') return tv;
-      const legacy = o[name.slice(0, name.indexOf('.')) + '.' + bid
-        + name.slice(name.indexOf('.'))];
-      if (legacy !== undefined && legacy !== null && legacy !== '') return legacy;
+  
+  const c0 = name.charCodeAt(0);
+  if (c0 === 99 || c0 === 98) {
+    const scoped = c0 === 99
+      ? (name.startsWith(TENANT_PFX) && !TENANT_GLOBAL.has(name))
+      : TENANT_NAMES.has(name);
+    if (scoped) {
+      const bid = tenantId();
+      if (bid > 1) {
+        
+        const tv = o[name + '@' + bid];
+        if (tv !== undefined && tv !== null && tv !== '') return tv;
+        
+        const legacy = o[name.slice(0, name.indexOf('.')) + '.' + bid
+          + name.slice(name.indexOf('.'))];
+        if (legacy !== undefined && legacy !== null && legacy !== '') return legacy;
+      }
     }
   }
   const v = o[name];
@@ -616,7 +632,8 @@ module.exports = {
   blogCond: _blogCond,
   metaCond: _metaCond,
   
-  cacheKey, tenantId, tenantKey, TENANT_NAMES,
+  cacheKey,
+  tenantId, tenantKey, TENANT_PFX, TENANT_GLOBAL, TENANT_NAMES,
   listPosts, findBySlug, translations,
   metaBySlug, metaName, metaSlug, listByMeta, topByMeta, categories, tags, allTags, metasOf, factsOf,
   archiveMonths, listByArchive, adjacentOf,

@@ -6,6 +6,15 @@ const esc = s => String(s == null ? '' : s)
   .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
 
+let I18N = null;
+try { I18N = require('../../lib/i18n'); } catch (e) { I18N = null; }
+function tr(lang, key, def) {
+  if (!I18N) return def;
+  const v = I18N.t(lang, key);
+  return (v === key || v === undefined || v === null || String(v).trim() === '') ? def : v;
+}
+
+
 function headings(html) {
   const out = [];
   const re = /<h([23])([^>]*)>([\s\S]*?)<\/h\1>/gi;
@@ -37,8 +46,10 @@ function render(p) {
   const items = list.map(h => `<li class="pl-toc-l${h.level}">
   <a href="#${esc(encodeURIComponent(h.id))}">${esc(h.text)}</a></li>`).join('');
 
-  return `<nav class="pl-toc${sticky ? ' is-sticky' : ''}" aria-label="本页目录">
-  <b class="pl-toc-t">本页目录</b>
+  const lang = String(ctx.lang || 'zh');
+  const label = esc(tr(lang, 'ui.on_this_page', '本页目录'));
+  return `<nav class="pl-toc${sticky ? ' is-sticky' : ''}" aria-label="${label}">
+  <b class="pl-toc-t">${label}</b>
   <ol class="pl-toc-l">${items}</ol>
 </nav>`;
 }

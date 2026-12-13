@@ -14,6 +14,20 @@ const CT = require('./corp-theme');
 const F = require('./corp-fields');
 
 
+function homeOn() {
+  try { return String(D.opt('corp.channel_home', '0') || '0') === '1'; } catch (e) { return false; }
+}
+function homePath(lang) {
+  const p = R.prefix(lang);
+  return homeOn() ? p + '/home' : p + '/';
+}
+
+function channelPath(lang) {
+  const p = R.prefix(lang);
+  return homeOn() ? (p + '/') : (p + '/company/');
+}
+
+
 function graph(list) {
   const items = (list || []).filter(Boolean);
   if (!items.length) return '';
@@ -1110,4 +1124,7 @@ function contactPage(ctx) { return pick(ctx, 'contactPage') || defContactPage(ct
 function head(ctx) { return pick(ctx, 'head') || defHead(ctx); }
 function foot(ctx) { return pick(ctx, 'foot') || defFoot(ctx); }
 
-module.exports = { home, listPage, singlePage, contactPage, formPage, formHtml, head, foot, serviceFab, api };
+module.exports = {
+  home, listPage, singlePage, contactPage, formPage, formHtml, head, foot, serviceFab, api,
+  homeOn, homePath, channelPath,
+};

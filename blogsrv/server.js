@@ -272,6 +272,12 @@ function installModules(f, INST) {
 
 async function handleLoginPost(req, res, url, back, kind) {
   const f = await readForm(req);
+  
+  let lang = 'zh';
+  try {
+    const rt = R.resolve(url.pathname, url.searchParams, D.languages());
+    lang = detectLang(rt, url, req);
+  } catch (e) { lang = 'zh'; }
   const username = String(f.username || '').trim().slice(0, 120);
   const password = String(f.password || '').slice(0, 200);
   const email = String(f.email || '').trim().slice(0, 190);
@@ -281,7 +287,7 @@ async function handleLoginPost(req, res, url, back, kind) {
   const wantSub = isReg ? String(f.sub || '').trim().toLowerCase().slice(0, 40) : '';
 
   if (!username || !password) {
-    return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN }, '账号和密码都要填。', username), 400);
+    return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, t(lang, 'auth.err_empty'), username), 400);
   }
 
   
@@ -289,7 +295,7 @@ async function handleLoginPost(req, res, url, back, kind) {
   const gHit = LG.check(gIn);
   if (!gHit.ok) {
     return html(res,
-      AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN }, gHit.msg, username),
+      AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, gHit.msg, username),
       429, false, { 'Retry-After': String(gHit.retryAfter) });
   }
 
@@ -316,7 +322,7 @@ async function handleLoginPost(req, res, url, back, kind) {
       if (!user) {
         
         LG.fail(gIn);
-        return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN }, '账号或密码不对。', username), 401);
+        return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, t(lang, 'auth.err_bad'), username), 401);
       }
     }
     const token = LA.createSession(db, user, req.headers['user-agent'], clientIp(req));
@@ -345,7 +351,7 @@ async function handleLoginPost(req, res, url, back, kind) {
     
     if (r.status !== 429) LG.fail(gIn);
     return html(res,
-      AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN }, r.err || (isReg ? '注册失败' : '登录失败'), username), 401);
+      AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, r.err || t(lang, isReg ? 'auth.err_reg' : 'auth.err_login'), username), 401);
   }
   LG.succeed(gIn);
 
@@ -1547,8 +1553,8 @@ function sessionRaw(req) {
   });
 }
 
-// 回跳白名单：默认只认「本站自己的域名」（PUBLIC_ORIGIN 的 host）与同根域的子域。
-// 还要放行别的域名时，用逗号分隔写在 BACK_HOSTS 里 —— 不再把作者的域名写死在代码里。
+
+
 const BACK_HOSTS = new Set(
   String(process.env.BACK_HOSTS || '')
     .split(',').map(s => s.trim().toLowerCase()).filter(Boolean)
@@ -1620,6 +1626,16 @@ function hreflangTags(ctx, route) {
   ).join('\n') + (ctx.translations.some(x => x.lang === 'zh')
     ? `\n<link rel="alternate" hreflang="x-default" href="${esc(ORIGIN + R.postUrl('zh', ctx.translations.find(x => x.lang === 'zh').slug))}">`
     : '');
+}
+
+
+function homeHreflang(page) {
+  const n = Number(page) > 1 ? Number(page) : 0;
+  const at = l => ORIGIN + R.prefix(l) + (n ? '/page/' + n + '/' : '/');
+  const tags = D.languages().map(l =>
+    `<link rel="alternate" hreflang="${esc(htmlLang(l))}" href="${esc(at(l))}">`);
+  tags.push(`<link rel="alternate" hreflang="x-default" href="${esc(at('zh'))}">`);
+  return tags.join('\n');
 }
 
 async function handle(req, res) {
@@ -3524,6 +3540,7 @@ function renderRoute(route, lang, url, ctx) {
     case 'home': {
       const r = V.home({ lang, page: route.page || 1, origin: ctx.origin, me: ctx.me });
       ctx.active = 'home';
+      r.hreflang = homeHreflang(route.page || 1);
       return r;
     }
 
@@ -3531,6 +3548,7 @@ function renderRoute(route, lang, url, ctx) {
     case 'latest': {
       const r = V.home({ lang, page: route.page || 1, origin: ctx.origin, me: ctx.me });
       ctx.active = 'home';
+      r.hreflang = homeHreflang(route.page || 1);
       return r;
     }
 

@@ -121,7 +121,7 @@ function header(ctx) {
   } catch (e) { siteNav = ''; navList = []; }
 
   
-  const showChan = showChannels();
+  const showChan = showChannels(ctx && ctx.pageType);
 
   
   function appearanceMenu() {
@@ -189,7 +189,7 @@ function header(ctx) {
       mark: D.opt('site.mark', '/mark-white.svg') || '/mark-white.svg',
       logo: customLogo || '',
     },
-    current: 'blog',
+    current: currentChan(),
     lang,
     noChan: !showChan,
     search: { action: R.prefix(lang) + '/search', value: q || '', placeholder: t(lang, 'nav.search') },
@@ -198,7 +198,7 @@ function header(ctx) {
     
     acts: `<a class="sh-login" href="${esc(MY.href)}">${esc(MY.label)}</a>`,
     wap: {
-      current: 'blog', lang,
+      current: currentChan(), lang,
       channels: showChan,      
       
       grid: WAP_GRID,
@@ -506,7 +506,7 @@ function sideNav(ctx) {
     + `</a>`).join('') + `</nav>`;
 
   
-  const chs = showChannels() ? (CH.channelsOf() || []).filter(c => c.key !== 'blog') : [];
+  const chs = showChannels(ctx && ctx.pageType) ? (CH.channelsOf() || []).filter(c => c.key !== 'blog') : [];
   
   const seen = new Set();
   const uniq = chs.filter((c) => {
@@ -763,7 +763,7 @@ function footer(ctx) {
       intro: '',
       footNote: '',
     },
-    current: 'blog',
+    current: currentChan(),
     minimal,
     minimalNote: footNote || undefined,
     
@@ -785,6 +785,19 @@ function footer(ctx) {
 }
 
 const pagesCache = new Map();
+
+
+function localTitle(id, fallback, lang) {
+  if (!id || !lang || lang === 'zh') return fallback;
+  try {
+    const p = D.open().prepare(
+      `SELECT title FROM poly_contents
+        WHERE group_id=? AND lang=? AND status='publish'
+          AND COALESCE(title,'')<>'' LIMIT 1`).get(id, lang);
+    return (p && p.title) ? p.title : fallback;
+  } catch (e) { return fallback; }
+}
+
 function footerPages(lang) {
   
   const key = D.cacheKey(lang + '|' + Math.floor(Date.now() / 60000));
@@ -796,9 +809,9 @@ function footerPages(lang) {
     const pick = [];
     for (const slug of pinned) {
       try {
-        const r = D.open().prepare(`SELECT title, slug FROM contents
+        const r = D.open().prepare(`SELECT id, title, slug FROM contents
           WHERE ${D.PUB()} AND type='page' AND slug=?`).get(slug);
-        if (r) pick.push({ href: R.pagePath(lang, r.slug), label: r.title });
+        if (r) pick.push({ href: R.pagePath(lang, r.slug), label: localTitle(r.id, r.title, lang) });
       } catch (e) {  }
     }
     if (pagesCache.size > 40) pagesCache.clear();
@@ -808,12 +821,12 @@ function footerPages(lang) {
 
   let rows = [];
   try {
-    rows = D.open().prepare(`SELECT title, slug, COALESCE(nofoot,0) AS nofoot FROM contents
+    rows = D.open().prepare(`SELECT id, title, slug, COALESCE(nofoot,0) AS nofoot FROM contents
       WHERE ${D.PUB()} AND type='page'
       ORDER BY "order", id LIMIT 12`).all();
   } catch (e) {
     try {
-      rows = D.open().prepare(`SELECT title, slug FROM contents
+      rows = D.open().prepare(`SELECT id, title, slug FROM contents
         WHERE ${D.PUB()} AND type='page'
         ORDER BY "order", id LIMIT 12`).all();
       rows = rows.filter(r => !/demo/i.test(r.slug)).map(r => ({ ...r, nofoot: 0 }));
@@ -822,7 +835,7 @@ function footerPages(lang) {
   const out = rows
     .filter(r => !Number(r.nofoot))
     .slice(0, 4)
-    .map(r => ({ href: R.pagePath(lang, r.slug), label: r.title }));
+    .map(r => ({ href: R.pagePath(lang, r.slug), label: localTitle(r.id, r.title, lang) }));
   if (pagesCache.size > 40) pagesCache.clear();
   pagesCache.set(key, out);
   return out;
@@ -839,14 +852,21 @@ function layoutOf(ctx) {
 }
 
 
-function showChannels() {
-  if (String(D.opt('site.show_channels', '1')) === '0') return false;
+
+function currentChan() {
   try {
-    const BH = require('./blog-host');
-    const cur = BH.current();
-    try { require('fs').appendFileSync('D:/AI/老吕/stat/tmp/dbg2.log',
-      'showChannels cur=' + JSON.stringify(cur && cur.subdomain) + ' agg=' + BH.isAgg() + '\n'); } catch (e) {}
-    
+    const cur = require('./blog-host').current();
+    if (cur && String(cur.kind || '') === 'corp') return 'corp';
+  } catch (e) {  }
+  return 'blog';
+}
+
+
+function showChannels(pageType) {
+  if (String(D.opt('site.show_channels', '1')) === '0') return false;
+  if (pageType === 'corp-channel') return true;
+  try {
+    const cur = require('./blog-host').current();
     if (cur && String(cur.subdomain || '')) return false;
   } catch (e) {
     

@@ -5,6 +5,7 @@ const https = require('https');
 const { esc } = require('./md');
 const T = require('./theme');
 const L = require('./layout');
+const I18N = require('./i18n');
 
 const SITE_VERSION = String(process.env.BUILD_ID || '1');
 
@@ -124,13 +125,18 @@ border:1px solid #f3c9c5;color:#8e1f19;font-size:13.5px}
 
 function page(o) {
   const isReg = o.kind === 'register';
-  const title = isReg ? '注册' : '登录';
+  
+  const lang = o.lang || I18N.DEFAULT;
+  const tr = k => I18N.t(lang, k);
+  const title = tr(isReg ? 'auth.title_reg' : 'auth.title_login');
+  const htmlLang = I18N.htmlLang(lang);
+  const dir = I18N.isRtl(lang) ? ' dir="rtl"' : '';
   
   const sub = isReg ? String(o.sub || '').trim().slice(0, 20) : '';
   const subAsUser = /^[a-zA-Z0-9_-]{3,20}$/.test(sub) ? sub : '';
   const subAsNick = subAsUser ? '' : sub;
   return `<!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="${esc(htmlLang)}"${dir}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -143,14 +149,12 @@ function page(o) {
 ${T.boot()}<style>${T.inlineCss()}</style>
 </head>
 <body>
-${L.header({ lang: 'zh', path: '/login', pageType: 'login', loggedIn: false })}
+${L.header({ lang, path: '/login', pageType: 'login', loggedIn: false })}
 
 <div class="wrap">
 <form class="card" method="post" action="/${isReg ? 'register' : 'login'}?back=${esc(encodeURIComponent(o.back || '/'))}">
   <h1>${esc(title)}</h1>
-  <p class="sub">${isReg
-    ? '注册一个读者账号，就能评论、收藏文章、划线做笔记。'
-    : '登录后可评论、收藏、做笔记。'}</p>
+  <p class="sub">${esc(tr(isReg ? 'auth.sub_reg' : 'auth.sub_login'))}</p>
   ${o.err ? `<div class="err">${esc(o.err)}</div>` : ''}
 
   ${/* ★ 把"想开的地址"原样带到 POST（2026-12-04 老吕：「用户查询了二级域名可用，
@@ -163,17 +167,17 @@ ${L.header({ lang: 'zh', path: '/login', pageType: 'login', loggedIn: false })}
         在服务端再判一次，以服务端那次为准。模板里判过的结果不可信。 */''}
   ${isReg && sub ? `<input type="hidden" name="sub" value="${esc(sub)}">` : ''}
 
-  <label for="u">账号${isReg ? '<span class="opt">（登录用）</span>' : '或邮箱'}
+  <label for="u">${esc(tr(isReg ? 'auth.username' : 'auth.username_or_email'))}${isReg ? `<span class="opt">${esc(tr('auth.login_use'))}</span>` : ''}
     <input id="u" name="username" type="text" autocomplete="username"
            value="${esc(o.username || subAsUser)}" required autofocus>
   </label>
-  <label for="p">密码${isReg ? '<span class="opt">（至少 8 位）</span>' : ''}
+  <label for="p">${esc(tr('auth.password'))}${isReg ? `<span class="opt">${esc(tr('auth.pw_min8'))}</span>` : ''}
     <input id="p" name="password" type="password" autocomplete="${isReg ? 'new-password' : 'current-password'}" required>
   </label>
-  ${isReg ? `<label for="e">邮箱<span class="opt">（可选，忘了密码时用）</span>
+  ${isReg ? `<label for="e">${esc(tr('auth.email'))}<span class="opt">${esc(tr('auth.email_hint'))}</span>
     <input id="e" name="email" type="email" autocomplete="email" inputmode="email">
   </label>
-  <label for="n">昵称<span class="opt">（可选，评论时显示）</span>
+  <label for="n">${esc(tr('auth.nick'))}<span class="opt">${esc(tr('auth.nick_hint'))}</span>
     <input id="n" name="nickname" type="text" autocomplete="nickname" maxlength="20"
            value="${esc(subAsNick)}">
   </label>` : ''}
@@ -181,14 +185,12 @@ ${L.header({ lang: 'zh', path: '/login', pageType: 'login', loggedIn: false })}
   <button type="submit">${esc(title)}</button>
 
   <p class="alt">${isReg
-    ? `已有账号？<a href="/login?back=${esc(encodeURIComponent(o.back || '/'))}">去登录</a>`
-    : `还没有账号？<a href="/register?back=${esc(encodeURIComponent(o.back || '/'))}">去注册</a>`}</p>
+    ? `${esc(tr('auth.have_account'))}<a href="/login?back=${esc(encodeURIComponent(o.back || '/'))}">${esc(tr('auth.go_login'))}</a>`
+    : `${esc(tr('auth.no_account'))}<a href="/register?back=${esc(encodeURIComponent(o.back || '/'))}">${esc(tr('auth.go_reg'))}</a>`}</p>
 </form>
 </div>
 
-<p class="foot">${isReg
-    ? '注册后即可在本站评论、收藏文章、划线做笔记'
-    : '一个账号，全站通用'}</p>
+<p class="foot">${esc(tr(isReg ? 'auth.foot_reg' : 'auth.foot_login'))}</p>
 </body>
 </html>`;
 }

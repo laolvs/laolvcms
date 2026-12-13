@@ -19,12 +19,23 @@ function host() {
 
 function isCompany(req) {
   const H = host();
-  if (!H) return false;
-  
-  const raw = String((req && req.headers
-    && (req.headers['x-forwarded-host'] || req.headers.host)) || '');
-  const h = norm(raw.split(',')[0]);
-  return h === H || h === 'www.' + H;
+  if (H) {
+    const raw = String((req && req.headers
+      && (req.headers['x-forwarded-host'] || req.headers.host)) || '');
+    const h = norm(raw.split(',')[0]);
+    if (h === H || h === 'www.' + H) return true;
+  }
+  return isCorpTenant(req);
+}
+
+
+function isCorpTenant(req) {
+  try {
+    const B = require('./blog-host');
+    const b = B.current && B.current();
+    if (!b) return false;
+    return String(b.kind || '') === 'corp';
+  } catch (e) { return false; }
 }
 
 

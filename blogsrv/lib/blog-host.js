@@ -157,16 +157,27 @@ function listBlogs(limit) {
 const SUB_RE = /^[a-z0-9][a-z0-9_-]{1,28}[a-z0-9]$/;
 
 
-function recentAcrossBlogs(limit) {
+function recentAcrossBlogs(limit, offset) {
   const n = Math.max(1, Math.min(100, (limit | 0) || 20));
+  const off = Math.max(0, (offset | 0) || 0);
   try {
     return w().prepare(`SELECT c.id, c.title, c.slug, c.excerpt, c.published_at,
-        c.blog_id, COALESCE(b.subdomain,'') AS sub
+        c.blog_id, COALESCE(b.subdomain,'') AS sub, COALESCE(b.title,'') AS btitle
       FROM contents c LEFT JOIN blogs b ON b.id = c.blog_id
       WHERE c.status='publish' AND c.deleted_at IS NULL AND c.type='post'
         AND COALESCE(b.status,'open')='open'
-      ORDER BY c.published_at DESC, c.id DESC LIMIT ?`).all(n);
+      ORDER BY c.published_at DESC, c.id DESC LIMIT ? OFFSET ?`).all(n, off);
   } catch (e) { return []; }
+}
+
+
+function countAcrossBlogs() {
+  try {
+    return w().prepare(`SELECT COUNT(*) AS n
+      FROM contents c LEFT JOIN blogs b ON b.id = c.blog_id
+      WHERE c.status='publish' AND c.deleted_at IS NULL AND c.type='post'
+        AND COALESCE(b.status,'open')='open'`).get().n || 0;
+  } catch (e) { return 0; }
 }
 
 
@@ -178,6 +189,7 @@ function validSub(sub) {
 }
 
 function forget(sub) { _cache.delete(String(sub || '').toLowerCase()); }
+
 
 
 function pickLayout(sub) {
@@ -204,6 +216,7 @@ function createBlog(o) {
   } catch (e) { return { ok: false, err: e && e.message }; }
   forget(sub);
 
+  
   try {
     const bid = Number(ins && ins.lastInsertRowid) || 0;
     if (bid > 1) {
@@ -211,6 +224,7 @@ function createBlog(o) {
       require('./admin-db').setOption(D.tenantKey('blog.layout', bid), pickLayout(sub));
     }
   } catch (e) {
+    
     console.error('[createBlog] 分配版式失败 ' + sub + '：' + (e && e.message));
   }
 
@@ -316,6 +330,7 @@ module.exports = {
   baseDomain, AGG_SUB, RESERVED, validSub,
   ensure, hostOf, shape, resolve, resolveAsync, lookupUser,
   blogBySub, blogById, blogOfUser, listBlogs, createBlog, forget, recentAcrossBlogs,
+  countAcrossBlogs,
   blogId, isAgg, current, currentOrigin, runWith,
   DB_FILE,
 };

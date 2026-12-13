@@ -753,10 +753,10 @@ function tagCloud(lang, rows) {
     return `<div class="tags tags-page">${rows.map(chip).join('')}</div>`;
   }
   const tiers = [
-    { key: 'hot', min: 20, label: '常读', open: true },
-    { key: 'mid', min: 8, max: 19, label: '较常见', open: false },
-    { key: 'low', min: 3, max: 7, label: '少见', open: false },
-    { key: 'one', min: 1, max: 2, label: '仅一两篇', open: false },
+    { key: 'hot', min: 20, label: t(lang, 'tag.hot'), open: true },
+    { key: 'mid', min: 8, max: 19, label: t(lang, 'tag.mid'), open: false },
+    { key: 'low', min: 3, max: 7, label: t(lang, 'tag.low'), open: false },
+    { key: 'one', min: 1, max: 2, label: t(lang, 'tag.one'), open: false },
   ];
   const groups = tiers.map(t => ({
     ...t,
@@ -765,7 +765,7 @@ function tagCloud(lang, rows) {
 
   
   return `<div class="tag-tiers">${groups.map(g => `<details class="tag-tier"${g.open ? ' open' : ''}>
-  <summary class="tag-tier-h"><span class="tag-tier-t">${esc(g.label)}</span><span class="tag-tier-n">${g.items.length} 个</span></summary>
+  <summary class="tag-tier-h"><span class="tag-tier-t">${esc(g.label)}</span><span class="tag-tier-n">${esc(tn(lang, 'tag.count', g.items.length))}</span></summary>
   <div class="tags tags-page">${g.items.map(chip).join('')}</div>
 </details>`).join('')}</div>`;
 }
@@ -891,12 +891,21 @@ function blogIndex(ctx, opt) {
   const rows = BH.listBlogs(500);
   const blogs = rows.filter(b => Number(b.id) > 1 || Number(b.posts) > 0);
   const tenants = blogs.filter(b => b.subdomain);
-  
+
   const UNIT = t(lang, 'ui.posts_unit');
   const totalPosts = tenants.reduce((s, b) => s + (Number(b.posts) || 0), 0);
 
-  const head = `<div class="page-head"><h1>${esc(L.siteName(lang))}</h1>
-    <p>${tenants.length} ${esc(t(lang, 'ui.blogs'))} · ${totalPosts} ${esc(UNIT)}</p></div>`;
+  
+  const feed = !!o.feed;
+  const per = Math.max(1, Math.min(50, (o.per | 0) || 12));
+  const page = Math.max(1, (o.page | 0) || 1);
+  const total = feed ? BH.countAcrossBlogs() : 0;
+  const pages = feed ? Math.max(1, Math.ceil(total / per)) : 1;
+  const cur = feed ? Math.min(page, pages) : 1;
+
+  const head = `<div class="page-head bp-head"><h1>${
+    feed ? esc(t(lang, 'ui.all_posts')) : esc(L.siteName(lang))}</h1>
+    <p>${tenants.length} ${esc(t(lang, 'ui.blogs'))} · ${feed ? total : totalPosts} ${esc(UNIT)}</p></div>`;
 
   const blogCards = tenants.map(b => {
     const url = 'https://' + b.subdomain + '.' + base + '/';
@@ -908,26 +917,95 @@ function blogIndex(ctx, opt) {
 </article>`;
   }).join('\n');
 
-  const recent = BH.recentAcrossBlogs(30).map(r => {
-    
+  
+  const row = r => {
     if (!r.sub) return '';
-    
     const url = 'https://' + r.sub + '.' + base + R.postUrl(lang, r.slug);
-    return `<article class="post">
-  <div class="post-top"><span class="post-no">${esc(r.sub)}</span></div>
+    const home = 'https://' + r.sub + '.' + base + '/';
+    const who = r.btitle || r.sub;
+    const dt = fmtDate(lang, r.published_at);
+    return `<article class="post bp-item">
+  <div class="bp-top">
+    <a class="bp-badge" href="${esc(home)}" rel="noopener">${esc(who)}</a>
+    ${dt ? `<time class="bp-when">${esc(dt)}</time>` : ''}
+  </div>
   <h2><a href="${esc(url)}">${esc(r.title)}</a></h2>
   ${r.excerpt ? `<p class="post-excerpt">${esc(r.excerpt)}</p>` : ''}
-  <div class="post-meta"><span>${esc(fmtDate(lang, r.published_at))}</span></div>
 </article>`;
-  }).filter(Boolean).join('\n');
+  };
+
+  const recent = (feed
+    ? BH.recentAcrossBlogs(per, (cur - 1) * per)
+    : BH.recentAcrossBlogs(30)).map(row).filter(Boolean).join('\n');
+
+  const pagerHtml = feed ? pager(lang, '/latest', cur, pages) : '';
 
   const body = head
-    + (blogCards ? `<h2 class="page-head">${esc(t(lang, 'ui.blogs'))}</h2><div class="posts">${blogCards}</div>` : '')
-    + (recent ? `<h2 class="page-head">${esc(t(lang, 'tt.latest'))}</h2><div class="posts">${recent}</div>` : '')
-    + (!blogCards && !recent ? L.empty(lang, t(lang, 'list.empty'), t(lang, 'list.empty_alt')) : '');
+    + (feed
+      ? `<div class="posts bp-feed">${recent
+          || L.empty(lang, t(lang, 'list.empty'), t(lang, 'list.empty_alt'))}</div>${pagerHtml}`
+      : (blogCards ? `<h2 class="page-head">${esc(t(lang, 'ui.blogs'))}</h2><div class="posts">${blogCards}</div>` : '')
+        + (recent ? `<h2 class="page-head">${esc(t(lang, 'tt.latest'))}</h2><div class="posts bp-feed">${recent}</div>` : '')
+        + (!blogCards && !recent ? L.empty(lang, t(lang, 'list.empty'), t(lang, 'list.empty_alt')) : ''));
 
   
-  return { body, title: '', pageType: 'blog-index', canonical: ctx.origin + (o.canonical || '/') };
+  const blogList = tenants.map(b => {
+    const url = 'https://' + b.subdomain + '.' + base + '/';
+    return `<li><a href="${esc(url)}" rel="noopener">${esc(b.title || b.subdomain)}<span class="n">${Number(b.posts) || 0}</span></a></li>`;
+  }).join('');
+
+  const sideRightHtml = `<div class="side-sec">
+  <h4 class="side-sec-t">${esc(t(lang, 'bp.blogs'))}</h4>
+  <ul class="side-list bp-blogs">${blogList}</ul>
+</div>
+<div class="side-sec">
+  <h4 class="side-sec-t">${esc(t(lang, 'bp.browse'))}</h4>
+  <ul class="side-list">
+    <li><a href="/latest">${esc(t(lang, 'ui.all_posts'))}<span class="n">${total || totalPosts}</span></a></li>
+    <li><a href="/archives">${esc(t(lang, 'bp.archives'))}</a></li>
+    <li><a href="/search">${esc(t(lang, 'bp.search'))}</a></li>
+    <li><a href="/">${esc(t(lang, 'bp.home'))}</a></li>
+  </ul>
+</div>
+<div class="side-sec">
+  <h4 class="side-sec-t">${esc(t(lang, 'bp.about_t'))}</h4>
+  <p class="bp-about">${esc(tn(lang, 'bp.about', tenants.length))}</p>
+</div>`;
+
+  
+  const extraCss = `
+.page-head.bp-head{margin-bottom:22px}
+.bp-head h1{letter-spacing:.01em}
+.bp-feed{border-top:1px dotted var(--line-dot)}
+.bp-item{padding:20px 0 19px}
+.bp-item:last-child{border-bottom:0}
+.bp-top{display:flex;align-items:center;gap:10px;margin-bottom:9px;flex-wrap:wrap}
+.bp-badge{display:inline-flex;align-items:center;
+  padding:2px 10px;border-radius:999px;
+  background:var(--brand-dim);border:1px solid var(--brand-line);
+  color:var(--brand-ink);font-size:12.5px;font-weight:600;line-height:1.75;
+  text-decoration:none;transition:background .15s,color .15s,border-color .15s}
+.bp-badge:hover{background:var(--brand);border-color:var(--brand);color:#fff}
+.bp-when{font-size:13px;color:var(--ink3)}
+.bp-blogs a{font-size:13.5px}
+.bp-about{margin:0 12px;font-size:13.5px;line-height:1.75;color:var(--ink3)}
+@media (max-width:640px){
+  .bp-item{padding:18px 0 17px}
+  .bp-badge{font-size:12px;padding:2px 9px}
+  .bp-when{font-size:12.5px}
+}`;
+
+  
+  const canonPath = (o.canonical || '/') + (feed && cur > 1 ? '/page/' + cur : '');
+
+  return {
+    body,
+    title: feed ? t(lang, 'ui.all_posts') : '',
+    pageType: 'blog-index',
+    canonical: ctx.origin + canonPath,
+    sideRightHtml,
+    extraCss,
+  };
 }
 
 function archivesOverview(ctx) {
