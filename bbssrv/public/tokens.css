@@ -1,4 +1,4 @@
-/* AUTO-GENERATED from shared/tokens.css (215b5635cdd1) — 不要直接改这个文件，改 shared/tokens.css 后跑 node shared/gen-css.js */
+/* AUTO-GENERATED from shared/tokens.css (ad526f8d37f7) — 不要直接改这个文件，改 shared/tokens.css 后跑 node shared/gen-css.js */
 
 
 :root {
@@ -80,35 +80,27 @@
   text-autospace: normal;
 }
 
-
 pre, code, kbd, samp, textarea { text-autospace: no-autospace; }
-
 
 @media (max-width: 1180px) { :root { --pad: 20px; } }
 @media (max-width: 640px)  { :root { --pad: 16px; } }
 
 @media (max-width: 860px)  { :root { --hd-all: var(--hd); } }
 
-
 body { text-align: start; }
 
-
-html { scrollbar-width: none; -ms-overflow-style: none; }
-html::-webkit-scrollbar,
-body::-webkit-scrollbar { width: 0; height: 0; display: none; }
-
+* {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+*::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+  display: none !important;
+}
 
 .scroll-y {
   overflow-y: auto; overflow-x: hidden;
-  scrollbar-width: none; -ms-overflow-style: none;
   overscroll-behavior: contain;   
 }
-.scroll-y::-webkit-scrollbar { width: 0; height: 0; display: none; }
 
-
-textarea, pre, code, .keep-scrollbar {
-  scrollbar-width: auto; -ms-overflow-style: auto;
-}
-textarea::-webkit-scrollbar, pre::-webkit-scrollbar, code::-webkit-scrollbar {
-  width: auto; height: auto; display: initial;
-}

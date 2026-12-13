@@ -283,7 +283,7 @@ function migrateV4() {
   const DAY = 86400;
 
   const CATS = [
-    ['gust', 'Gust 疾风 · 浏览器', '7 MB 的 Chromium 浏览器，用系统 WebView2，不打包内核', '🌐', 1],
+    ['gust', 'Gust 疾风 · 浏览器', '自研内核（Gust Core），运行时按需加载，安装包不到 3 MB', '🌐', 1],
     ['gustwriter', 'GustWriter 简记 · 写作', '本地优先的 Markdown 写作工具：双栏预览、回收站、多格式导出', '✍️', 2],
     ['laolvblog', 'laolvblog 博客系统', '服务端渲染、零依赖、SQLite 单文件，一条命令跑起来的博客', '📄', 3],
     ['laolvforum', 'laolvforum 论坛系统', '小社区够用的论坛：版块、审核、举报、通知，不用管服务器', '🧩', 4],
@@ -382,7 +382,7 @@ function seed() {
   const now = Math.floor(Date.now() / 1000);
   const H = 3600;
   const insCat = db.prepare('INSERT INTO categories (slug,name,descr,icon,sort,topic_count,post_count,last_at) VALUES (?,?,?,?,?,0,0,0)');
-  insCat.run('gust', 'Gust 疾风 · 浏览器', '7 MB 的 Chromium 浏览器，用系统 WebView2，不打包内核', '🌐', 1);
+  insCat.run('gust', 'Gust 疾风 · 浏览器', '自研内核（Gust Core），运行时按需加载，安装包不到 3 MB', '🌐', 1);
   insCat.run('gustwriter', 'GustWriter 简记 · 写作', '本地优先的 Markdown 写作工具：双栏预览、回收站、多格式导出', '✍️', 2);
   insCat.run('laolvblog', 'laolvblog 博客系统', '服务端渲染、零依赖、SQLite 单文件，一条命令跑起来的博客', '📄', 3);
   insCat.run('laolvforum', 'laolvforum 论坛系统', '小社区够用的论坛：版块、审核、举报、通知，不用管服务器', '🧩', 4);
