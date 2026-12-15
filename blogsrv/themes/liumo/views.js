@@ -59,7 +59,7 @@ function shortDate(s) {
 }
 
 
-function kwords(text) {
+function kwords(lang, text) {
   const s = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/<[^>]+>/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
   const cn = (s.match(/[\u4e00-\u9fa5]/g) || []).length;
@@ -67,7 +67,8 @@ function kwords(text) {
   const n = cn + en;
   if (!n) return '';
   const k = n / 1000;
-  return k < 1 ? Math.round(n) + ' 字' : (k.toFixed(1).replace(/\.0$/, '') + ' 千字');
+  const cu = T_(lang, 'ui.chars_unit', '字'), ku = T_(lang, 'ui.kchars_unit', '千字');
+  return k < 1 ? Math.round(n) + ' ' + cu : (k.toFixed(1).replace(/\.0$/, '') + ' ' + ku);
 }
 
 
@@ -257,7 +258,7 @@ function postItem(lang, r, no, cats) {
   const href = R.postUrl(lang, r.slug);
   const img = coverOf(r);
   const sum = summaryOf(r, 190);
-  const kw = kwords(r.content);
+  const kw = kwords(lang, r.content);
 
   
   const bits = [];
@@ -328,7 +329,7 @@ function single(ctx) {
   const metaBits = [];
   if (nick) metaBits.push(`<span>${esc(nick)}</span>`);
   if (item.published_at) metaBits.push(`<time datetime="${esc(String(item.published_at).replace(' ', 'T') + 'Z')}">${esc(fmtDate(lang, item.published_at))}</time>`);
-  const kw = kwords(item.content);
+  const kw = kwords(lang, item.content);
   if (kw) metaBits.push(`<span>${esc(kw)}</span>`);
   if (N(item.views)) metaBits.push(`<span>${N(item.views)} ${esc(T_(lang, 'ui.views_unit', '次阅读'))}</span>`);
   const meta = metaBits.length ? `<div class="lm-post-meta">${metaBits.join('<span class="lm-dot">·</span>')}</div>` : '';
@@ -573,7 +574,7 @@ function archivesList(ctx) {
     try { cats = (D.metasOf(r.id, lang).cats) || []; } catch (e) {  }
     return postItem(lang, r, 0, cats);
   }).join('');
-  const title = year + ' 年 ' + month + ' 月';
+  const title = T_(lang, 'ui.ym_fmt', '{y} 年 {m} 月').replace('{y}', String(year)).replace('{m}', String(month));
   const body = `<div class="lm-wrap">
   <main class="lm-main">
     ${pageHead(title, d.total ? d.total + ' ' + T_(lang, 'ui.posts_unit', '篇') : '')}
@@ -614,7 +615,7 @@ function search(ctx) {
   
   const tips = `<div class="lm-se-tips">
     <p>${esc(T_(lang, 'search.tip1', '这是学茶网的站内搜索引擎，搜标题与正文。'))}</p>
-    <p>${esc(T_(lang, 'search.tip2', '搜索多个关键词时用空格分隔，如「'))}<a href="${esc(P(lang))}/search?q=${encodeURIComponent('古树 发酵')}">古树 发酵</a>${esc(T_(lang, 'search.tip3', '」。'))}</p>
+    <p>${esc(T_(lang, 'search.tip2', '搜索多个关键词时用空格分隔，如「'))}<a href="${esc(P(lang))}/search?q=${encodeURIComponent(T_(lang, 'search.example', '古树 发酵'))}">${esc(T_(lang, 'search.example', '古树 发酵'))}</a>${esc(T_(lang, 'search.tip3', '」。'))}</p>
   </div>`;
 
   

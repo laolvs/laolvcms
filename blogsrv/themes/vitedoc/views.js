@@ -129,13 +129,13 @@ function pager(lang, base, page, pages, urlFor) {
     if (last && k - last > 1) out.push('<span class="vd-pg vd-pg-gap">…</span>');
     out.push(k === cp
       ? `<span class="vd-pg" aria-current="page">${k}</span>`
-      : `<a class="vd-pg" href="${esc(u(k))}" aria-label="${esc(T_(lang, 'pg.current', '第'))} ${k} ${esc(T_(lang, 'ui.pages_unit', '页'))}">${k}</a>`);
+      : `<a class="vd-pg" href="${esc(u(k))}" aria-label="${esc(T_(lang, 'pg.current', '第 %d 页').replace('%d', String(k)))}">${k}</a>`);
     last = k;
   }
   out.push(cp < n
     ? `<a class="vd-pg vd-pg-nav vd-pg-next" href="${esc(u(cp + 1))}" rel="next" aria-label="${esc(T_(lang, 'ui.next', '下一页'))}">→</a>`
     : `<span class="vd-pg vd-pg-nav is-off" aria-hidden="true">→</span>`);
-  return `<nav class="vd-pager" aria-label="${esc(T_(lang, 'pg.current', '翻页'))}">${out.join('')}</nav>`;
+  return `<nav class="vd-pager" aria-label="${esc(T_(lang, 'ui.pagination', '分页'))}">${out.join('')}</nav>`;
 }
 
 function empty(lang, title) {
@@ -621,7 +621,7 @@ function archivesList(ctx) {
     try { cats = (D.metasOf(r.id, lang).cats) || []; } catch (e) {  }
     return postItem(lang, r, 0, cats);
   }).join('');
-  const title = year + ' 年 ' + month + ' 月';
+  const title = T_(lang, 'ui.ym_fmt', '{y} 年 {m} 月').replace('{y}', String(year)).replace('{m}', String(month));
   const main = `<div class="vd-ph">
       <h1>${esc(title)}</h1>
       ${d.total ? `<span class="vd-ph-sub">${d.total} ${esc(T_(lang, 'ui.posts_unit', '篇'))}</span>` : ''}
@@ -657,7 +657,7 @@ function search(ctx) {
 
   const tips = `<div class="vd-se-tips">
     <p>${esc(T_(lang, 'search.tip1', '这是学茶网的站内搜索引擎，搜标题与正文。'))}</p>
-    <p>${esc(T_(lang, 'search.tip2', '搜索多个关键词时用空格分隔，如「'))}<a href="${esc(P(lang))}/search?q=${encodeURIComponent('古树 发酵')}">古树 发酵</a>${esc(T_(lang, 'search.tip3', '」。'))}</p>
+    <p>${esc(T_(lang, 'search.tip2', '搜索多个关键词时用空格分隔，如「'))}<a href="${esc(P(lang))}/search?q=${encodeURIComponent(T_(lang, 'search.example', '古树 发酵'))}">${esc(T_(lang, 'search.example', '古树 发酵'))}</a>${esc(T_(lang, 'search.tip3', '」。'))}</p>
   </div>`;
 
   const tagList = (() => { try { return (D.allTags(lang) || []).filter(x => N(x.cnt) > 0).slice(0, 20); } catch (e) { return []; } })();
