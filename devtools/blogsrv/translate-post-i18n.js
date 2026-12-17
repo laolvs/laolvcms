@@ -41,7 +41,7 @@ function marks(s) {
   return [
     (s.match(/```/g) || []).length,
     (s.match(/<img\b/gi) || []).length,
-    (s.match(/\/uploads\/[^\s)"']+/g) || []).length,
+    (s.match(/(?<![\w])\/uploads\/[^\s)"']+/g) || []).length,
     (s.match(/https?:\/\/[^\s)"']+/g) || []).length,
     (s.match(/<\/[a-z]+>/gi) || []).length,
   ];
