@@ -790,6 +790,17 @@ h1,h2,h3,h4{font-weight:700;margin:0}
 .hero-note span{display:inline-flex;align-items:center;gap:4px}
 .hero-note span::before{content:"·";color:var(--line)}
 .hero-note span:first-child::before{content:""}
+.hero-tabs{display:flex;gap:4px;padding:3px;margin:0 0 11px;background:#fff;
+  border:1px solid var(--brand-line);border-radius:999px}
+.hero-tab{flex:1 1 0;min-width:0;border:0;background:none;padding:6px 4px;
+  border-radius:999px;font:inherit;font-size:13px;font-weight:600;line-height:1.3;
+  color:var(--ink-3);cursor:pointer;white-space:nowrap;transition:.16s}
+.hero-tab:hover{color:var(--brand-ink)}
+.hero-tab.on{background:var(--brand-deep);color:#fff}
+.hero-tab.on:hover{color:#fff}
+.hero-pane[hidden]{display:none}
+.hero-note a{color:var(--brand-ink);border-bottom:1px dashed var(--brand-line);padding-bottom:1px}
+.hero-note a:hover{border-bottom-style:solid;text-decoration:none}
 
 .sec-head{display:flex;align-items:baseline;gap:10px;margin:20px 0 6px}
 .sec-head h2{font-size:17px;font-weight:700;letter-spacing:.01em}

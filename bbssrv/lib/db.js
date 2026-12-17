@@ -11,6 +11,27 @@ const db = new DatabaseSync(DB_FILE);
 db.exec('PRAGMA journal_mode = WAL');
 db.exec('PRAGMA busy_timeout = 3000');
 db.exec('PRAGMA foreign_keys = ON');
+// P0：每连接 PRAGMA（写连接统一）。synchronous=NORMAL 在 WAL 下安全且省 fsync；
+// temp_store=MEMORY 让排序/临时表不进磁盘；cache_size=-16000 给约 16MB 页缓存。
+db.exec('PRAGMA synchronous = NORMAL');
+db.exec('PRAGMA temp_store = MEMORY');
+db.exec('PRAGMA cache_size = -16000');
+
+// P0：prepared statement 缓存（原先是每次请求重新编译同一句 SQL）。
+// 直接给主连接包一层 prepare：server.js 与各 lib 的 db.prepare(...) 零改动就会命中。
+// 有界 LRU（默认 600 条），命中后挪到队尾；动态拼接（IN (?,?,…)）的 SQL 多了也不会无限涨。
+const STMT_MAX = Math.max(50, Number(process.env.BBS_STMT_MAX) || 600);
+const _stmts = new Map();
+const _prepare = db.prepare.bind(db);
+db.prepare = function (sql) {
+  const k = String(sql);
+  const hit = _stmts.get(k);
+  if (hit) { _stmts.delete(k); _stmts.set(k, hit); return hit; }
+  const st = _prepare(sql);
+  if (_stmts.size >= STMT_MAX) _stmts.delete(_stmts.keys().next().value);
+  _stmts.set(k, st);
+  return st;
+};
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS categories (

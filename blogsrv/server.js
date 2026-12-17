@@ -711,30 +711,11 @@ async function handleDomains(req, res, url, route, lang) {
 
 
 
-// 只信任来自本机/内网反代（Caddy 容器）的连接上的 X-Real-IP；
-// 外网直连时忽略客户端自带的转发头（否则伪造 X-Real-IP 就能绕过限流）。
-function isTrustedProxy(ip) {
-  const s = String(ip || '').replace(/^::ffff:/, '');
-  if (!s) return false;
-  if (s === '::1' || s === '127.0.0.1') return true;
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
-  if (!m) return /^f[cd]/i.test(s);
-  const a = Number(m[1]), b = Number(m[2]);
-  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
-}
-
-function clientIp(req) {
-  const sock = String(req.socket && req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-  if (isTrustedProxy(sock)) {
-    // 生产 Caddy：header_up X-Real-IP {CF-Connecting-IP}（同时覆写 X-Forwarded-For）
-    const xr = String(req.headers['x-real-ip'] || '').trim();
-    if (xr) return xr.replace(/^::ffff:/, '');
-    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
-    if (xff.length) return xff[xff.length - 1];
-    return sock;
-  }
-  return sock;
-}
+// 只信任来自本机/内网反代（Caddy 容器）的连接上的 X-Real-IP / XFF 末位：
+// 唯一出口在 lib/client-ip.js（server.js 与 corp-route.js 共用，避免两套取法）
+const CLIENT_IP = require('./lib/client-ip');
+function isTrustedProxy(ip) { return CLIENT_IP.isTrustedProxy(ip); }
+function clientIp(req) { return CLIENT_IP.clientIp(req); }
 
 // S1-5：去掉 'blogsrv-vote' 硬编码回退。没配 SALT 时用 data 目录下持久化的随机密钥
 // （首次启动生成，0600；不落进代码仓库，也不会因为重启导致 ip_hash 全变）。

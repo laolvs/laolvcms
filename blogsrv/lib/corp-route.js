@@ -263,7 +263,8 @@ function handleSubmit(req, res, url, body0, files) {
 
   const r = C.submit(form, body, {
     page: String(body.page || '').slice(0, 200),
-    ip: String((req.headers['x-forwarded-for'] || '').split(',')[0] || req.socket?.remoteAddress || ''),
+    // 真实 IP 走唯一出口（可信反代才认 X-Real-IP / XFF 末位，外网直连忽略伪造头）
+    ip: require('./client-ip').clientIp(req),
     ua: String(req.headers['user-agent'] || ''),
   });
   if (!r.ok) {

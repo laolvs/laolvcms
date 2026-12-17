@@ -40,6 +40,11 @@ const IMPORT = require('./lib/import');
 
 const PLUGINS = require('./lib/plugins');
 
+// 1.2.0 内核同级：同源/Host 白名单、统一限流、匿名页面缓存、请求上下文
+const ORIGIN_CHECK = require('./lib/origin-check');
+const RATE_GATE = require('./lib/rate-gate');
+const PAGE_CACHE = require('./lib/page-cache');
+
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT || 3400);
 const ORIGIN = (process.env.PUBLIC_ORIGIN || 'http://127.0.0.1:3400').replace(/\/$/, '');
@@ -170,18 +175,56 @@ function mountOut(body) {
     .replace(/(['"])\/(api|collect)\//g, `$1${BASE}/$2/`);
 }
 
+// 1.2.0 同款安全响应头（CSP 先 Report-Only，不拦现有内联脚本）
+const SEC_HEADERS = {
+  'x-frame-options': 'SAMEORIGIN',
+  'content-security-policy': "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'",
+  'permissions-policy': 'geolocation=(), microphone=(), camera=(), interest-cohort=()',
+  'cross-origin-opener-policy': 'same-origin-allow-popups',
+  'cross-origin-resource-policy': 'same-site',
+  'content-security-policy-report-only': "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; "
+    + "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'; "
+    + "base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests",
+};
+
 function send(res, code, body, type, extra) {
+  const st = Number(code) || 200;
+  const out = mountOut(body == null ? '' : body);
+  const buf = Buffer.isBuffer(out) ? out : Buffer.from(String(out), 'utf8');
   const h = Object.assign({
     'content-type': (type || 'text/html') + '; charset=utf-8',
+    'content-length': buf.length,
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'strict-origin-when-cross-origin',
+    ...SEC_HEADERS,
   }, extra || {});
-  
   if (BASE && h.location && /^\/(?!bbs\/)/.test(String(h.location))) {
     h.location = BASE + h.location;
   }
-  res.writeHead(code, h);
-  res.end(mountOut(body));
+  // P1-2：弱 ETag + If-None-Match → 304（HTML 与静态资源都不必重传）
+  if (st === 200) {
+    const etag = 'W/"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"';
+    if (!h.ETag && !h.etag) h.ETag = etag;
+    const inm = String((res.req && res.req.headers && res.req.headers['if-none-match']) || '');
+    if (inm && inm.split(',').some(t => t.trim() === h.ETag)) {
+      res.writeHead(304, {
+        'ETag': h.ETag,
+        'Cache-Control': h['cache-control'] || 'no-cache',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+        ...SEC_HEADERS,
+      });
+      res.end();
+      return;
+    }
+    // P2-1：匿名 HTML 进页面缓存（由入口设置 res._pcKey）
+    const isHtml = !type || /^text\/html/.test(String(type));
+    if (isHtml && res._pcKey && !h['set-cookie']) {
+      try { PAGE_CACHE.set(res._pcKey, { status: 200, headers: Object.assign({}, h), body: buf }); } catch (e) { }
+    }
+  }
+  res.writeHead(st, h);
+  res.end(buf);
 }
 
 function splitLang(p) {
@@ -229,10 +272,14 @@ function nf(res, lang) {
 
 function readBody(req, max) {
   return new Promise(resolve => {
-    let b = '';
-    req.setEncoding('utf8');
-    req.on('data', d => { b += d; if (b.length > (max || 64 * 1024)) { req.destroy(); resolve(''); } });
-    req.on('end', () => resolve(b));
+    const chunks = [];
+    let size = 0, over = false;
+    req.on('data', d => {
+      size += d.length;
+      if (size > (max || 64 * 1024)) { over = true; req.destroy(); return; }
+      chunks.push(d);
+    });
+    req.on('end', () => resolve(over ? '' : Buffer.concat(chunks).toString('utf8')));
     req.on('error', () => resolve(''));
   });
 }
@@ -250,13 +297,8 @@ function form(str) {
 }
 
 function sameOrigin(req) {
-  const o = req.headers.origin || '';
-  const r = req.headers.referer || '';
-  const host = req.headers.host || '';
-  const ok = u => { try { return new URL(u).host === host; } catch (e) { return false; } };
-  if (o) return ok(o);
-  if (r) return ok(r);
-  return false;
+  // 唯一出口在 lib/origin-check.js：先要求 Host 在站内白名单，再比 Origin/Referer
+  return ORIGIN_CHECK.sameOrigin(req);
 }
 
 const RATE_OFF = process.env.BBS_RATE_OFF === '1';
@@ -270,9 +312,68 @@ function limited(key, ms) {
   if (rl.size > 5000) rl.clear();
   return false;
 }
+
+// 只信任来自本机/内网反代（Caddy / nginx）的连接上的 X-Real-IP / XFF 末位；
+// 外网直连时忽略客户端自带的转发头（否则伪造 X-Real-IP 就能绕过限流）。
+function isTrustedProxy(ip) {
+  const s = String(ip || '').replace(/^::ffff:/, '');
+  if (!s) return false;
+  if (s === '::1' || s === '127.0.0.1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return /^f[cd]/i.test(s);
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
 function ipOf(req) {
-  const xf = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return xf || req.socket.remoteAddress || '';
+  const sock = String((req.socket && req.socket.remoteAddress) || '').replace(/^::ffff:/, '');
+  if (isTrustedProxy(sock)) {
+    const xr = String(req.headers['x-real-ip'] || '').trim();
+    if (xr) return xr.replace(/^::ffff:/, '');
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1];
+    return sock;
+  }
+  return sock;
+}
+
+// 访问日志用的加盐 IP 短哈希：密钥优先 env SALT，否则 data/.salt（首次启动随机生成，0600）
+const SALT = (() => {
+  const v = String(process.env.SALT || '').trim();
+  if (v) return v;
+  try {
+    const dir = path.dirname(String(process.env.BBS_DB || path.join(__dirname, 'data', 'bbs.db')));
+    const f = path.join(dir, '.salt');
+    try {
+      const cur = fs.readFileSync(f, 'utf8').trim();
+      if (cur.length >= 32) return cur;
+    } catch (e) { }
+    const nv = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(f, nv + '\n', { mode: 0o600 });
+    console.log('[salt] 已生成数据目录 .salt（随机密钥，访问日志 ip_hash 用）');
+    return nv;
+  } catch (e) {
+    console.error('[salt] 无法持久化随机密钥，使用进程内临时值：', e && e.message);
+    return crypto.randomBytes(32).toString('hex');
+  }
+})();
+function ipHash(req) {
+  const ip = ipOf(req);
+  if (!ip) return '';
+  return crypto.createHash('sha256').update(ip + '|' + SALT).digest('hex').slice(0, 24);
+}
+
+function tooMany(res, info) {
+  const msg = '请求太频繁了，请稍后再试。';
+  const buf = Buffer.from(msg, 'utf8');
+  res.writeHead(429, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+    'Retry-After': String((info && info.retryAfter) || 60),
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
 }
 
 const TOPIC_SQL = `SELECT t.*, c.slug cat_slug, c.name cat_name, c.icon cat_icon
@@ -1667,6 +1768,9 @@ function serveUpload(res, rest) {
     send(res, 200, buf, UP_MIME[ext], {
       'content-type': UP_MIME[ext],
       'cache-control': 'public, max-age=31536000, immutable',
+      // 用户上传的图片单独直出：即使被塞进 SVG/HTML 之类也当不了页面执行；允许跨站引用（图床语义）
+      'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'cross-origin-resource-policy': 'cross-origin',
     });
   });
   return true;
@@ -1832,7 +1936,29 @@ ${topics.map(x => `<url><loc>${ORIGIN}/topic/${x.id}</loc><lastmod>${new Date(x.
   send(res, 200, body, 'application/xml', { 'cache-control': 'public, max-age=600' });
 }
 
+const ACCESS_LOG = String(process.env.ACCESS_LOG || '1') !== '0';
+const ACCESS_SKIP = /^\/(?:uploads|up|bbs\.css|editor\.js|feed\.js|favicon|healthz|\.well-known)/;
+
 const server = http.createServer(async (req, res) => {
+  req._rid = crypto.randomBytes(6).toString('hex');
+  req._t0 = process.hrtime.bigint();
+  try {
+    res.on('finish', () => {
+      // 任何写请求结束清页面缓存（保留新渲染）
+      try { if (req.method !== 'GET' && req.method !== 'HEAD') PAGE_CACHE.clear(); } catch (e) { }
+      // P1-6：结构化访问日志（不写 cookie / token / query 原值，IP 只写加盐短哈希）
+      if (!ACCESS_LOG) return;
+      try {
+        const pathOnly = String(req.url || '').split('?')[0];
+        if (ACCESS_SKIP.test(pathOnly)) return;
+        const ms = Number(process.hrtime.bigint() - req._t0) / 1e6;
+        console.log('[access] ' + JSON.stringify({
+          ts: new Date().toISOString(), rid: req._rid, method: req.method, path: pathOnly,
+          status: res.statusCode, ms: Math.round(ms * 10) / 10, ip_hash: ipHash(req),
+        }));
+      } catch (e) { }
+    });
+  } catch (e) { }
   const u = new URL(req.url, ORIGIN);
   
   if (BASE) {
@@ -1845,6 +1971,43 @@ const server = http.createServer(async (req, res) => {
   
   if (lang === 'en' && String(process.env.BBS_LANG_SWITCH || '1') === '0') return nf(res, 'en');
   const m = req.method;
+
+  // S0-2：Host 白名单。伪造 Host（如 evil.com）直接 421，不进入业务逻辑
+  if (!ORIGIN_CHECK.hostAllowed(req.headers.host)) {
+    return send(res, 421, 'misdirected request', 'text/plain');
+  }
+  // S0-4：统一限流闸门（搜索/接口/预览/上传/发帖/回复/点赞/举报/私信/版务）
+  try {
+    const rg = RATE_GATE.check(req, rest, ipOf(req));
+    if (rg) return tooMany(res, rg);
+  } catch (e) { console.error('[rate-gate]', e && e.message); }
+
+  // P2-1：匿名 GET/HEAD 页面缓存（无 Cookie、白名单公开阅读页）
+  try {
+    if ((m === 'GET' || m === 'HEAD') && !String(req.headers.cookie || '').trim() && PAGE_CACHE.pathAllowed(rest)) {
+      const k = PAGE_CACHE.keyOf(req, u2.pathname, u2.search || '');
+      const hit = PAGE_CACHE.get(k);
+      if (hit) {
+        res.setHeader('X-Page-Cache', 'HIT');
+        // 命中缓存时仍记一次浏览（与 topicPage 内同一个去重窗口 bumpView）
+        const tm = rest.match(/^\/topic\/(\d+)$/);
+        if (tm) { try { bumpView(Number(tm[1]), ipOf(req), Math.floor(Date.now() / 1000)); } catch (e) { } }
+        const inm = String(req.headers['if-none-match'] || '');
+        if (inm && inm.split(',').some(t => t.trim() === hit.headers.ETag)) {
+          res.writeHead(304, {
+            'ETag': hit.headers.ETag,
+            'Cache-Control': hit.headers['cache-control'] || 'no-cache',
+            'X-Content-Type-Options': 'nosniff',
+            ...SEC_HEADERS,
+          });
+          return res.end();
+        }
+        res.writeHead(hit.status, hit.headers);
+        return res.end(hit.body);
+      }
+      res._pcKey = k;
+    }
+  } catch (e) { console.error('[page-cache]', e && e.message); }
 
   
   if (m === 'POST') res.on('finish', () => L.clearStats());
@@ -2036,8 +2199,33 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
+// 1.2.0 同级：显式 HTTP 超时。keepAlive 要大于反代 upstream 空闲；requestTimeout 防慢速攻击
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 120000;
+
+// 启动自检 fail-fast：生产环境（NODE_ENV=production）下密钥「设了却太短」直接拒绝启动
+// （没设不算错：论坛后台可走 CHANNEL_ADMIN_KEY 之外的模式；LAOLV_ALLOW_INSECURE=1 可临时放行）
+// 非生产（开发/测试脚本随手写的短 key）不拦，否则 test/all.js 与 devtools 的闸门脚本全起不来。
+(function checkStartupSecrets() {
+  if (String(process.env.NODE_ENV || '') !== 'production') return;
+  const allow = String(process.env.LAOLV_ALLOW_INSECURE || '') === '1';
+  const bad = [];
+  for (const k of ['BBS_ADMIN_KEY', 'CHANNEL_ADMIN_KEY']) {
+    const raw = process.env[k];
+    const v = String(raw == null ? '' : raw).trim();
+    if (v && v.length < 32) bad.push(k + ' 长度 ' + v.length + ' < 32');
+  }
+  if (!bad.length) return;
+  const msg = '[startup] 安全自检失败：' + bad.join('；');
+  if (allow) { console.error(msg + '（LAOLV_ALLOW_INSECURE=1，已放行）'); return; }
+  console.error(msg + '。请补齐后重启；临时放行请设 LAOLV_ALLOW_INSECURE=1');
+  process.exit(1);
+})();
+
 server.listen(PORT, HOST, () => {
-  console.log(`[bbs] http://${HOST}:${PORT}  (accountd: ${ACCOUNTD})`);
+  console.log(`[bbs] http://${HOST}:${PORT}  (accountd: ${ACCOUNTD})  1.2.0`);
+  console.log(`[bbs] page-cache=${PAGE_CACHE.ENABLED ? 'on' : 'off'} rate-gate=${RATE_GATE.ENABLED ? 'on' : 'off'} access-log=${ACCESS_LOG ? 'on' : 'off'}`);
   
   PLUGINS.list();
   

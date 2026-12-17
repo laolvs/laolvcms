@@ -71,6 +71,49 @@
 新版开页面缓存 3318~3350 RPS / P95 9~10.8ms；安全闸门 12/12，行为断言 8/8，
 12 个路由输出与旧版逐字节一致（仅资源版本号不同）。
 
+**论坛（laolv forum）同步到同一套 1.2.0 内核**
+
+- 匿名页面缓存（LRU 500 条 / 60 秒）：白名单只缓 `/`、`/forum`、分类/标签、
+  主题页、用户页、RSS、sitemap 与规则说明页；带 Cookie、登录态与写操作不缓存，
+  写请求立即失效；响应头 `X-Page-Cache: HIT`，`PAGE_CACHE=0` 可关。
+- HTTP 条件请求：HTML 发弱 `ETag`（`W/"sha1-16"`），`If-None-Match` 命中回 `304`；
+  上传图片静态直出一律带一年 `immutable` 缓存。
+- 同源校验：全部 14 个写入口（发帖、回复、上传、举报、私信、版主操作等）必须带同站
+  `Origin`，跨站或无 `Origin` 回 `403`；伪造 `Host` 回 `421`（`lib/origin-check.js`）。
+- 统一限流（`lib/rate-gate.js`）：搜索 60、上传 20、预览 60、加载更多 120、
+  发帖 10、回复 30、点赞 60、收藏 60、举报 10、私信 30、版主 60（每 10 分钟，按 IP 分桶），
+  超限回 `429` + `Retry-After` + `no-store`；`RATE_GATE=0` 可关。
+- 结构化访问日志 `[access]`：只记 `ip_hash`（24 位短哈希）+ 方法 + 去 query 的路径 +
+  状态 + 耗时，不写 cookie/token/query；SALT 首次启动随机生成写入 `data/.salt`（600）。
+- 上传图片直出加 `CSP sandbox`、`CORP: cross-origin`、`nosniff`：即使被塞进 SVG/HTML
+  也当不了页面执行，同时允许跨站引用（图床语义）。
+- 数据库：写入连接统一 PRAGMA（`synchronous=NORMAL`、`temp_store=MEMORY`、`cache_size=-16000`）
+  + LRU 预编译语句缓存（默认 600 条）；`keepAliveTimeout / headersTimeout / requestTimeout`
+  按反代场景设定（65s / 66s / 120s）。
+- 安全响应头 8 项（`X-Frame-Options`、`CSP frame-ancestors`、`CSP Report-Only`、
+  `Permissions-Policy`、`COOP`、`CORP` 等）；404 页同样带 `nosniff`。
+- 启动自检：生产环境 `BBS_ADMIN_KEY` / `CHANNEL_ADMIN_KEY` 已设置但 < 32 位拒绝启动
+  （未设置不拦；临时放行 `LAOLV_ALLOW_INSECURE=1`）。
+- 首页「开博客 / 开企业站」双栏切换改为可配置（`BBS_HERO_TABS=1` 开启，原为茶客站
+  本地定制，现合入仓库）；不配置时渲染逐字节不变。
+
+**企业站（laolv corp）**
+
+- 线索表单 `POST /inquiry`（含 `/en/inquiry` 等语言前缀）新增限流：10 次 / 10 分钟，
+  超限 `429` + `Retry-After` + `no-store`。
+- 线索入库 IP 改走与博客同一出口 `lib/client-ip.js`：只信本机/内网反代传的
+  `X-Real-IP` 或 `X-Forwarded-For` 末位，不再取可被伪造的 `XFF` 首位。
+- 企业站只读连接加会话级 PRAGMA（`temp_store=MEMORY`、`cache_size=-8000`、
+  `mmap_size=256MB`）；内容水合把封面字段并入同一次字段扫描，每条内容少一次 SQL。
+
+**测过的数（论坛，同机同库对照，c=20 并发 8 秒）**：旧版 4.3 RPS / P95 9091.6ms →
+新版（页面缓存开）418.1 RPS / P95 17.2ms；单请求 `/` 115ms → 2ms、
+`/category/chat` 130ms → 3ms、`/topic/500` 306ms → 4.4ms，响应体逐字节一致。
+诚实说明：`PAGE_CACHE=0` 关掉页面缓存后，新版单请求比旧版略慢（弱 ETag、安全头、
+访问日志的固定开销），提速几乎全部来自匿名页面缓存。
+论坛闸门 `devtools/bbssrv/gate-120.js` 12/12（生产容器与旧机两套部署均过），
+容器内既有测试 13/13 全过；企业站表单限流实测第 11 次 `429`、入库 IP 为真实客户端 IP。
+
 ---
 
 ## 1.1.0 第四次重发：每个博客用自己的配色（2026-12-13）

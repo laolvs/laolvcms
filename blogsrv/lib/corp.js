@@ -23,6 +23,10 @@ function ro() {
   if (_ro) return _ro;
   _ro = new DatabaseSync(DB_FILE, { readOnly: true });
   _ro.exec('PRAGMA busy_timeout = 3000');
+  // 只读连接也可调的会话级参数：临时表走内存、页缓存 8MB、mmap（只读安全）
+  for (const p of ['PRAGMA temp_store = MEMORY', 'PRAGMA cache_size = -8000', 'PRAGMA mmap_size = 268435456']) {
+    try { _ro.exec(p); } catch (e) { }
+  }
   return _ro;
 }
 let _ro = null;
@@ -260,6 +264,7 @@ function hydrate(row) {
   let gallery = [];
   let fileUrl = '';
   let fileSize = '';
+  let cover = '';
   try {
     for (const f of d.prepare('SELECT name,value FROM fields WHERE content_id=? ORDER BY id').all(row.id)) {
       const n = String(f.name || '');
@@ -268,6 +273,8 @@ function hydrate(row) {
       
       else if (n === 'file_url') fileUrl = String(f.value || '');
       else if (n === 'file_size') fileSize = String(f.value || '');
+      // cover 原来单独再查一次 fields（每行多一条查询），并入同一次扫描
+      else if (n === 'cover') cover = String(f.value || '');
     }
   } catch (e) {  }
   let cats = [];
@@ -275,13 +282,6 @@ function hydrate(row) {
     cats = d.prepare(`SELECT m.id,m.name,m.slug FROM relationships r JOIN metas m ON m.id=r.meta_id
       WHERE r.content_id=? AND m.type='category'`).all(row.id);
   } catch (e) { }
-  
-  let cover = '';
-  try {
-    for (const f of d.prepare("SELECT value FROM fields WHERE content_id=? AND name='cover'").all(row.id)) {
-      cover = String(f.value || '');
-    }
-  } catch (e) { cover = ''; }
   return { ...row, specs, gallery, cats, fileUrl, fileSize, cover: cover || firstImg(row.content) };
 }
 
