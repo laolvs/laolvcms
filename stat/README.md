@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | **模块** | `core` + `content` + `stat` |
-| **安装包** | `laolv-stat-1.1.0.tgz` |
+| **安装包** | `laolv-stat-1.2.0.tgz` |
 | **宿主端口** | 报表 `8085`（`STAT_PORT`）· 管理 `8087`（`STAT_ADMIN_PORT`） |
 | **容器内端口** | 采集与报表 `3100`（`statsrv`）· 后台壳 `3300`（`app-stat`） |
 | **数据** | `data/stat/stats.db`（`sites` `events` 等表） |
@@ -16,7 +16,7 @@
 ## 只装这一款
 
 ```bash
-tar xzf laolv-stat-1.1.0.tgz && cd laolv-stat-1.1.0
+tar xzf laolv-stat-1.2.0.tgz && cd laolv-stat-1.2.0
 ./laolvctl init
 docker compose up -d
 ```

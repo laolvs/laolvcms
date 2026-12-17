@@ -101,7 +101,7 @@ docker compose logs --tail 50 app-blog | grep -i error
 ```bash
 docker compose down
 # 用旧包覆盖回去（同样不带 --delete）
-tar xzf laolv-blog-1.1.0.tgz --strip-components=1 --exclude='./data/*' --exclude='./.env' -C .
+tar xzf laolv-blog-1.2.0.tgz --strip-components=1 --exclude='./data/*' --exclude='./.env' -C .
 docker compose up -d
 ```
 

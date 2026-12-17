@@ -57,10 +57,10 @@ docker compose --profile core --profile blog up -d     # 只做博客
 
 | 目录 | 产品 | 代码本体 | 单包 |
 |---|---|---|---|
-| [`blog/`](blog/) | laolvblog · 博客 | [`blogsrv/`](blogsrv) + [`shared/`](shared) | `laolv-blog-1.1.0.tgz` |
-| [`forum/`](forum/) | laolvforum · 论坛 | [`bbssrv/`](bbssrv)（后台壳复用 `blogsrv/`） | `laolv-forum-1.1.0.tgz` |
-| [`stat/`](stat/) | laolvstat · 统计 | [`stat2/`](stat2)（后台壳复用 `blogsrv/`） | `laolv-stat-1.1.0.tgz` |
-| [`corp/`](corp/) | laolvcom · 企业站 | [`blogsrv/`](blogsrv)（与博客同一内核，模块不同） | `laolv-corp-1.1.0.tgz` |
+| [`blog/`](blog/) | laolvblog · 博客 | [`blogsrv/`](blogsrv) + [`shared/`](shared) | `laolv-blog-1.2.0.tgz` |
+| [`forum/`](forum/) | laolvforum · 论坛 | [`bbssrv/`](bbssrv)（后台壳复用 `blogsrv/`） | `laolv-forum-1.2.0.tgz` |
+| [`stat/`](stat/) | laolvstat · 统计 | [`stat2/`](stat2)（后台壳复用 `blogsrv/`） | `laolv-stat-1.2.0.tgz` |
+| [`corp/`](corp/) | laolvcom · 企业站 | [`blogsrv/`](blogsrv)（与博客同一内核，模块不同） | `laolv-corp-1.2.0.tgz` |
 
 **为什么不在每个目录里放一份完整源码**：那样四份 `blogsrv` 会立刻分叉 —— 登录、媒体库、
 分类标签、后台框架各改一遍，改一处忘三处，正是这个项目一开始要解决的问题。

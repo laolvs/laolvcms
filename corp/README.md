@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | **模块** | `core` + `content` + `corp` |
-| **安装包** | `laolv-corp-1.1.0.tgz` |
+| **安装包** | `laolv-corp-1.2.0.tgz` |
 | **宿主端口** | `8086`（`CORP_PORT`） |
 | **容器内端口** | `3300`（`app-corp`） |
 | **数据** | `data/corp/content.db` |
@@ -16,7 +16,7 @@
 ## 只装这一款
 
 ```bash
-tar xzf laolv-corp-1.1.0.tgz && cd laolv-corp-1.1.0
+tar xzf laolv-corp-1.2.0.tgz && cd laolv-corp-1.2.0
 ./laolvctl init
 docker compose up -d
 ```

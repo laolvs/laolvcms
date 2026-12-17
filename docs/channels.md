@@ -62,7 +62,7 @@ module.exports = { modules: ['core', 'content', 'blog'] };
 
 ```bash
 mkdir -p /srv/laolv-channels
-cp laolv-channel-forum-1.1.0.tgz /srv/laolv-channels/
+cp laolv-channel-forum-1.2.0.tgz /srv/laolv-channels/
 CHANNELS_BASE=/srv/laolv-channels ./laolvctl channel add forum
 ```
 
@@ -91,7 +91,7 @@ rm -rf data/bbs data/forum
 
 ## 版本必须对齐
 
-频道包和内核是同一版本号（1.1.0）。`catalog.json` 里带着 `sha256`，混装不同版本的频道会出现「菜单有、路由没有」或反过来的情况。
+频道包和内核是同一版本号（1.2.0）。`catalog.json` 里带着 `sha256`，混装不同版本的频道会出现「菜单有、路由没有」或反过来的情况。
 
 升级时把四个包一起换成同一版本，别只升一个。
 

@@ -16,13 +16,13 @@ pack/pack-release.js  打成 tar.gz，写 manifest.json（八个包的 sha256）
 
 ```
 dist/
-├── laolv-blog-1.1.0/      展开的目录（可检查）
-├── laolv-forum-1.1.0/
-├── laolv-stat-1.1.0/
-├── laolv-corp-1.1.0/
+├── laolv-blog-1.2.0/      展开的目录（可检查）
+├── laolv-forum-1.2.0/
+├── laolv-stat-1.2.0/
+├── laolv-corp-1.2.0/
 ├── _channels/             四个频道包（在线加装用）
 └── _assets/               最终要上传的九个文件
-    ├── laolv-blog-1.1.0.tgz
+    ├── laolv-blog-1.2.0.tgz
     ├── laolv-channel-*.tgz
     └── manifest.json
 ```

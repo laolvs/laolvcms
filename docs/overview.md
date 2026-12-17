@@ -37,7 +37,7 @@ laolv CMS 是四个**能单独安装**的中文站点程序：博客、论坛、
 ## 先看一眼它能干什么
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init          # 从模板生成 .env：三个随机密钥、安装目录，权限 600
 docker compose up -d
 ```
@@ -56,6 +56,6 @@ docker compose up -d
 
 ## 版本与许可
 
-当前文档对应 **1.1.0**。代码是 **MIT** 许可：商用、修改、再发布都可以，只要求保留版权声明；不提供担保。
+当前文档对应 **1.2.0**。代码是 **MIT** 许可：商用、修改、再发布都可以，只要求保留版权声明；不提供担保。
 
 源码、发行包、变更记录都在 [github.com/laolvs/laolvcms](https://github.com/laolvs/laolvcms)。

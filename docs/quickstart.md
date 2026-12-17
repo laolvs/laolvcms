@@ -5,8 +5,8 @@
 ## 三条命令
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz
-cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz
+cd laolv-blog-1.2.0
 ./laolvctl init
 docker compose up -d
 ```

@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | **模块** | `core` + `content` + `blog` |
-| **安装包** | `laolv-blog-1.1.0.tgz`（约 9 MB） |
+| **安装包** | `laolv-blog-1.2.0.tgz`（约 9 MB） |
 | **宿主端口** | `8082`（`BLOG_PORT`），只开在 `127.0.0.1` 上 |
 | **容器内端口** | `3300` |
 | **数据** | `data/blog/content.db` + `data/blog/uploads/` |
@@ -18,7 +18,7 @@
 **方式一：下载单包**（最省事，包是自包含的）
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init          # 生成 .env，密钥自动随机
 docker compose up -d
 ```

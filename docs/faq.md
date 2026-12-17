@@ -122,7 +122,7 @@ BLOG_PUBLIC_ORIGIN=https://blog.example.com
 tar czf site-data.tgz data/ .env
 
 # 新机器：装同一版本的包，先 up 一次让它建目录，再停
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init && docker compose up -d && docker compose down
 
 # 覆盖 data/ 与 .env（密钥必须原样带过来）

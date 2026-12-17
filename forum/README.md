@@ -6,7 +6,7 @@
 | | |
 |---|---|
 | **模块** | `core` + `content` + `bbs` |
-| **安装包** | `laolv-forum-1.1.0.tgz` |
+| **安装包** | `laolv-forum-1.2.0.tgz` |
 | **宿主端口** | 前台 `8083`（`BBS_PORT`）· 后台 `8084`（`FORUM_PORT`） |
 | **容器内端口** | 前台 `3400`（`bbssrv`）· 后台 `3300`（`app-forum`） |
 | **数据** | `data/bbs/bbs.db`（`topics` `posts` 等表） |
@@ -16,7 +16,7 @@
 ## 只装这一款
 
 ```bash
-tar xzf laolv-forum-1.1.0.tgz && cd laolv-forum-1.1.0
+tar xzf laolv-forum-1.2.0.tgz && cd laolv-forum-1.2.0
 ./laolvctl init
 docker compose up -d
 ```

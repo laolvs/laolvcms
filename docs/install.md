@@ -32,8 +32,8 @@
 ## 解压与初始化
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz
-cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz
+cd laolv-blog-1.2.0
 ./laolvctl init
 ```
 
@@ -82,7 +82,7 @@ LAOLV_GID=1001
 ## 目录长什么样
 
 ```
-laolv-blog-1.1.0/
+laolv-blog-1.2.0/
 ├── compose.yml           本频道的服务定义
 ├── compose.proxy.yml     公网反代（Caddy），默认不启
 ├── compose.install.yml  一键安装频道用的安装器，默认不启
@@ -131,11 +131,11 @@ docker compose -f compose.install.yml build installer
 docker pull node:22-bookworm-slim
 docker save node:22-bookworm-slim -o node22.tar
 # 连同安装包一起拷过去
-scp node22.tar laolv-blog-1.1.0.tgz root@目标机IP:/srv/
+scp node22.tar laolv-blog-1.2.0.tgz root@目标机IP:/srv/
 
 # 在目标机器上
 docker load -i node22.tar
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init && docker compose up -d
 ```
 
