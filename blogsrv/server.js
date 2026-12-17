@@ -3922,11 +3922,18 @@ server.requestTimeout = 120000;
   const prod = process.env.NODE_ENV === 'production';
   const allow = String(process.env.LAOLV_ALLOW_INSECURE || '') === '1';
   const bad = [];
-  for (const k of ['CHANNEL_ADMIN_KEY', 'BBS_ADMIN_KEY']) {
-    const raw = process.env[k];
+  // CHANNEL_ADMIN_KEY：渠道管理接口的共享密钥，生产必填（发行包 compose 里也是必填项）
+  // BBS_ADMIN_KEY：只有接了论坛（forum 渠道 / 装了 BBS）才配；发行包里的 blog/corp/stat 包没有它，
+  //   所以「没设」不算错，但「设了却太短」要拦（防止随手写个 123456）。
+  {
+    const v = String(process.env.CHANNEL_ADMIN_KEY == null ? '' : process.env.CHANNEL_ADMIN_KEY).trim();
+    if (!v) { if (prod) bad.push('CHANNEL_ADMIN_KEY 未设置'); }
+    else if (v.length < 32) bad.push('CHANNEL_ADMIN_KEY 长度 ' + v.length + ' < 32');
+  }
+  {
+    const raw = process.env.BBS_ADMIN_KEY;
     const v = String(raw == null ? '' : raw).trim();
-    if (!v) { if (prod) bad.push(k + ' 未设置'); continue; }
-    if (v.length < 32) bad.push(k + ' 长度 ' + v.length + ' < 32');
+    if (v && v.length < 32) bad.push('BBS_ADMIN_KEY 长度 ' + v.length + ' < 32');
   }
   if (prod && !String(process.env.SALT || '').trim()) {
     console.warn('[startup] SALT 未设置：使用 data/.salt 持久化随机密钥（正常）');
