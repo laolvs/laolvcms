@@ -268,7 +268,7 @@ ${S.head({
   noindex: !!o.noindex,
   icons: HEAD_ICONS,
   rss: { href: '/rss', title: SITE },
-  css: { full: '<style></style>' },
+  css: { full: '<style>%%INLINE_CSS%%</style>' },
 })}
 </head>
 <body>
@@ -363,7 +363,7 @@ ${S.footer({
     ariaLabel: t(lang, 'bbs.about'),
     year,
   })}
-<script></script>
+<script>%%INLINE_JS%%</script>
 ${o.scripts || ''}
 ${statScript()}
 </body>

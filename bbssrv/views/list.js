@@ -79,7 +79,9 @@ function topicRow(o) {
 function pager(cur, total, base, lang, sort) {
   if (total <= 1) return '';
   const q = sort && sort !== 'latest' ? `?sort=${sort}` : '';
-  const url = n => n === 1 ? (base + q) : `${base}/page/${n}${q}`;
+  // base 传 "/" 时不能再拼出 "//page/2"（首页那一页曾是 404 死链）
+  const b = String(base || '/').replace(/\/+$/, '');
+  const url = n => n === 1 ? ((b || '/') + q) : `${b}/page/${n}${q}`;
   const items = [];
   for (let n = 1; n <= total; n++) {
     if (n === 1 || n === total || Math.abs(n - cur) <= 2) items.push(n);

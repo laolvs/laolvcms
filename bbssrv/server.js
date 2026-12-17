@@ -254,7 +254,7 @@ function render(req, res, o, code) {
   o.path = String(req.url || "/").slice(0, 300);
   if (o.me && o.me.username && o.unread === undefined) o.unread = SOCIAL.unread(o.me.username);
   if (o.me && o.me.username && o.pmUnread === undefined) o.pmUnread = PM.unread(o.me.username);
-  const html = L.page(o).replace('/*INLINE_CSS*/', CSS).replace('/*INLINE_JS*/', JS);
+  const html = L.page(o).replace('%%INLINE_CSS%%', () => CSS).replace('%%INLINE_JS%%', () => JS);
   send(res, code || 200, html, 'text/html', { 'cache-control': 'no-cache' });
 }
 
@@ -266,7 +266,7 @@ function nf(res, lang) {
     main: `<div class="empty"><p class="empty-t">页面不存在</p>
       <p class="muted">地址可能已经变了，或者帖子被删了。</p>
       <a class="btn btn-primary btn-sm" href="${pre(lang)}/">回首页</a></div>`,
-  }).replace('/*INLINE_CSS*/', CSS).replace('/*INLINE_JS*/', JS);
+  }).replace('%%INLINE_CSS%%', () => CSS).replace('%%INLINE_JS%%', () => JS);
   send(res, 404, html);
 }
 

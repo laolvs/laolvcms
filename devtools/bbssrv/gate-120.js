@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// 论坛 1.2.0 安全/行为闸门（对标博客的 12 项安全闸门）。
+// 论坛 1.2.0 安全/行为闸门（对标博客的 12 项安全闸门 + 页面自包含 1 项（共 13 项））。
 // 用法：node gate-120.js [BASE] [--log=访问日志路径] [--upload-dir=...] [--host=...]
 //   BASE 默认 http://127.0.0.1:3400
 //   --host 用来伪造 Host 发请求（目标服务器用 Host 白名单校验，必须与 BASE 一致才能通过正常项）
@@ -199,6 +199,19 @@ function req(p, o) {
     const r = await req('/topic/99999999');
     ok('T12 不存在的主题回 404 且带 nosniff + ETag 规则正常',
       r.s === 404 && String(r.h['x-content-type-options'] || '') === 'nosniff', 'HTTP ' + r.s);
+  }
+
+  // T13 页面自包含：内联 CSS / JS 必须真的注入（1.1.0 去注释把占位符吃掉，页面没样式没交互却仍回 200）
+  {
+    const r = await req('/');
+    const b = r.b;
+    const hasCss = b.includes('.post-list{') || b.includes('.post-list {');
+    const hasJs = b.includes('data-quote');
+    const noPh = !/%%INLINE/.test(b);
+    const badPager = /href="\/\/page\//.test(b);
+    ok('T13 首页内联 CSS/JS 完整（样式与交互已注入），分页链接无双斜杠',
+      r.s === 200 && hasCss && hasJs && noPh && !badPager,
+      'HTTP ' + r.s + ' css=' + hasCss + ' js=' + hasJs + ' placeholder=' + (!noPh) + ' pager=' + badPager);
   }
 
   console.log('');
