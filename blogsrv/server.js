@@ -253,8 +253,15 @@ function webmanifest() {
   }, null, 2) + '\n';
 }
 
+/* HTTP 头只能是 ASCII 可见字符：中文路径（/tag/怎么泡茶）直接写进 Location 会让
+   Node 抛 ERR_INVALID_CHAR → 500。把非 ASCII 按 UTF-8 百分号编码；已是 %XX 的
+   不动（不会二次编码），空格/CR/LF 也一并编码（顺带挡头注入）。 */
+function asciiLoc(u) {
+  return String(u == null ? '' : u).replace(/[^\x21-\x7e]/gu, (c) => encodeURIComponent(c));
+}
+
 function redirect(res, to, code) {
-  res.writeHead(code || 302, { Location: to, 'Cache-Control': 'no-store' });
+  res.writeHead(code || 302, { Location: asciiLoc(to), 'Cache-Control': 'no-store' });
   res.end();
 }
 
@@ -428,7 +435,7 @@ async function handleLoginPost(req, res, url, back, kind) {
     
     const to = claimLocal && claimLocal.ok ? claimLocal.admin
       : (claimLocal && claimLocal.code !== 'no-multitenant' ? claimLocal.fallback : safeBack(back, '/'));
-    const heads = { Location: to, 'Cache-Control': 'no-store',
+    const heads = { Location: asciiLoc(to), 'Cache-Control': 'no-store',
       'Set-Cookie': LA.cookieHeader(token, cookieDomain()) };
     res.writeHead(302, heads);
     return res.end();
@@ -458,7 +465,7 @@ async function handleLoginPost(req, res, url, back, kind) {
     else if (claim && claim.code !== 'no-multitenant') to = claim.fallback;
   }
 
-  const heads = { Location: to, 'Cache-Control': 'no-store' };
+  const heads = { Location: asciiLoc(to), 'Cache-Control': 'no-store' };
   if (r.setCookie.length) heads['Set-Cookie'] = r.setCookie;
   res.writeHead(302, heads);
   res.end();
@@ -2432,6 +2439,10 @@ async function handle(req, res) {
       return (/^\/(?!\/)/.test(t) && !t.includes('\\')) ? t.slice(0, 500) : '/';
     };
     const to = localPath(url.searchParams.get('to'));
+    /* Location 头只接受 ASCII：中文路径（/tag/怎么泡茶）直接写会让 Node 抛
+       ERR_INVALID_CHAR → 500（日志里那串 Invalid character in header content）。
+       asciiLoc 只编码非 ASCII / 空格，原本的 %XX 不动。 */
+    const toLoc = asciiLoc(to);
     
     const SSO_HUB = String(process.env.SSO_HUB || '').replace(/\/+$/, '');
     const setProbe = 'sso_probe=1; Path=/; Max-Age=86400; SameSite=Lax';
@@ -2440,7 +2451,7 @@ async function handle(req, res) {
       
       if (!SSO_HUB) return redirect(res, '/login?back=' + encodeURIComponent(to), 302);
       const me0 = await session(req);
-      if (me0) { const h = { Location: to, 'Cache-Control': 'no-store' }; res.writeHead(302, h); return res.end(); }
+      if (me0) { const h = { Location: toLoc, 'Cache-Control': 'no-store' }; res.writeHead(302, h); return res.end(); }
       const cb = ORIGIN + '/sso-cb?to=' + encodeURIComponent(to);
       const h = {
         Location: SSO_HUB + '/sso/start?to=' + encodeURIComponent(cb),
@@ -2452,7 +2463,7 @@ async function handle(req, res) {
     
     const code = String(url.searchParams.get('code') || '');
     if (!code || code === 'none') {
-      res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Set-Cookie': setProbe });
+      res.writeHead(302, { Location: toLoc, 'Cache-Control': 'no-store', 'Set-Cookie': setProbe });
       return res.end();
     }
     const KEY = String(process.env.CHANNEL_ADMIN_KEY || '');
@@ -2471,12 +2482,12 @@ async function handle(req, res) {
           + (dom ? '; Domain=' + dom : ''),
         setProbe,
       ];
-      res.writeHead(302, { Location: to, 'Cache-Control': 'no-store', 'Set-Cookie': ck });
+      res.writeHead(302, { Location: toLoc, 'Cache-Control': 'no-store', 'Set-Cookie': ck });
       return res.end();
     }
     
     res.writeHead(302, {
-      Location: to + (to.includes('?') ? '&' : '?') + 'sso=fail',
+      Location: toLoc + (to.includes('?') ? '&' : '?') + 'sso=fail',
       'Cache-Control': 'no-store', 'Set-Cookie': setProbe,
     });
     return res.end();
@@ -2485,14 +2496,14 @@ async function handle(req, res) {
   if (route.kind === 'logout' && AUTH_LOCAL) {
     try { LA.logout(LA.db(), req.headers.cookie || ''); } catch (e) {  }
     const backOut = safeBack(url.searchParams.get('back'), '/');
-    res.writeHead(302, { Location: backOut, 'Cache-Control': 'no-store',
+    res.writeHead(302, { Location: asciiLoc(backOut), 'Cache-Control': 'no-store',
       'Set-Cookie': LA.cookieHeader('', cookieDomain()) });
     return res.end();
   }
   if (route.kind === 'logout') {
     const r = await AUTH.forward('logout', {}, ACCOUNTD, req.headers.cookie || '');
     const backOut = safeBack(url.searchParams.get('back'), '/');
-    const heads = { Location: backOut, 'Cache-Control': 'no-store' };
+    const heads = { Location: asciiLoc(backOut), 'Cache-Control': 'no-store' };
     
     const dom = cookieDomain();
     heads['Set-Cookie'] = [
