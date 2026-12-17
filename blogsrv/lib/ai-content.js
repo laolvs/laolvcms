@@ -109,6 +109,7 @@ const RISK_WORDS = ['农残', '农药', '添加', '香精', '拼配冒充', '假
 function db() {
   const d = new DatabaseSync(DB_FILE);
   d.exec('PRAGMA busy_timeout = 8000');
+  require('./sqlite-pragma').tuneWrite(d);
   return d;
 }
 

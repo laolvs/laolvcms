@@ -14,6 +14,7 @@ function open() {
   if (_db) return _db;
   _db = new DatabaseSync(DB_FILE);
   _db.exec('PRAGMA busy_timeout = 5000');
+  require('./sqlite-pragma').tuneWrite(_db);
   return _db;
 }
 

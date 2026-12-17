@@ -201,18 +201,8 @@ function doFetch(u, redirects) {
 }
 
 
-function sameOrigin(req) {
-  const host = String(req.headers.host || '').toLowerCase();
-  const pick = (h) => {
-    const v = req.headers[h];
-    if (!v) return null;
-    try { return new URL(v).host.toLowerCase(); } catch (e) { return null; }
-  };
-  const o = pick('origin');
-  if (o) return o === host;
-  const r = pick('referer');
-  return r ? r === host : false;
-}
+// S0-2：同源校验收敛到 lib/origin-check.js（与 server.js 同一出口，含 Host 白名单）
+const sameOrigin = require('./origin-check').sameOrigin;
 
 
 const AI_HITS = new Map();

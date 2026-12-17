@@ -30,6 +30,7 @@ function w() {
   if (wdb) return wdb;
   wdb = new DatabaseSync(DB_FILE);
   wdb.exec('PRAGMA busy_timeout = 5000');
+  require('./sqlite-pragma').tuneWrite(wdb);
   return wdb;
 }
 

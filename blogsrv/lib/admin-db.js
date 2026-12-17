@@ -61,6 +61,7 @@ function open() {
   if (db) return db;
   db = new DatabaseSync(DB_FILE);
   db.exec('PRAGMA busy_timeout = 5000');
+  require('./sqlite-pragma').tuneWrite(db);
   return db;
 }
 

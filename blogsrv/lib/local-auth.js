@@ -16,6 +16,7 @@ function db() {
   if (wdb) return wdb;
   wdb = new DatabaseSync(DB_FILE);
   wdb.exec('PRAGMA busy_timeout = 4000');
+  require('./sqlite-pragma').tuneWrite(wdb);
   
   try {
     const cols = wdb.prepare('SELECT name FROM pragma_table_info(?)').all('users').map(c => c.name);
@@ -178,6 +179,12 @@ function logout(db, cookieHeader) {
   try { db.prepare('DELETE FROM sessions WHERE token_hash=?').run(sha256(token)); } catch (e) {  }
 }
 
+// S0-3：过期会话清理（启动 + 每 6 小时由 server.js 调用）
+function cleanup(db) {
+  ensure(db);
+  try { db.prepare('DELETE FROM sessions WHERE expires_at<?').run(Date.now()); } catch (e) {  }
+}
+
 
 function cookieHeader(token, domain) {
   if (!token) {
@@ -188,4 +195,4 @@ function cookieHeader(token, domain) {
     + (domain ? `; Domain=${domain}` : '');
 }
 
-module.exports = { COOKIE, db, tokenOf, verify, createSession, userOf, register, changePassword, logout, cookieHeader, sha256 };
+module.exports = { COOKIE, db, tokenOf, verify, createSession, userOf, register, changePassword, logout, cleanup, cookieHeader, sha256 };

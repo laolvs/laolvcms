@@ -49,7 +49,9 @@ function shortDate(s) {
 }
 
 
-function minutes(text) {
+function minutes(text, words) {
+  const w = Number(words);
+  if (Number.isFinite(w) && w > 0) return Math.max(1, Math.round(w / 400));
   const s = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/<[^>]+>/g, ' ');
   const n = (s.match(/[\u4e00-\u9fa5]/g) || []).length + (s.match(/[a-zA-Z]+/g) || []).length;
   return Math.max(1, Math.round(n / 400));
@@ -278,7 +280,7 @@ function postItem(lang, r, no, cats) {
   const href = R.postUrl(lang, r.slug);
   const img = coverOf(r);
   const sum = summaryOf(r, 150);
-  const mins = minutes(r.content);
+  const mins = minutes(r.content, r.words);
   const cat = cats && cats.length ? cats[0] : null;
 
   
@@ -343,7 +345,7 @@ function single(ctx) {
 
   const nick = String(D.optL('blogger.nick', lang) || L.siteName(lang) || '').trim();
   const cover = coverOf(item);
-  const mins = minutes(item.content);
+  const mins = minutes(item.content, item.words);
 
   
   const metaBits = [];

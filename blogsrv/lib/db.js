@@ -9,11 +9,101 @@ const DEFAULT_LANG = 'zh';
 
 let db = null;
 
+// P0-1 语句缓存：原先 531 处 .prepare() 每次请求都重新编译 SQL。
+// 这里按 SQL 文本缓存 StatementSync，所有走 db.js 的查询直接复用。
+const _stmts = new Map();
+const STMT_MAX = Math.max(100, Number(process.env.DB_STMT_MAX) || 600);
+
+function stmt(sql) {
+  let s = _stmts.get(sql);
+  if (s) return s;
+  s = open().prepare(sql);
+  if (_stmts.size >= STMT_MAX) _stmts.delete(_stmts.keys().next().value);
+  _stmts.set(sql, s);
+  return s;
+}
+
 function open(file) {
   if (db) return db;
   db = new DatabaseSync(file || DB_FILE, { readOnly: true });
-  db.exec('PRAGMA busy_timeout = 3000');
+  try { db.exec('PRAGMA busy_timeout = 4000'); } catch (e) {  }
+  try { db.exec('PRAGMA query_only = ON'); } catch (e) {  }
+  try { db.exec('PRAGMA cache_size = -16000'); } catch (e) {  }
+  try { db.exec('PRAGMA temp_store = MEMORY'); } catch (e) {  }
+  try {
+    const mb = Math.max(0, Number(process.env.DB_MMAP_MB) || 64);
+    db.exec('PRAGMA mmap_size = ' + (mb * 1024 * 1024));
+  } catch (e) {  }
   return db;
+}
+
+let _polyWords = null;
+function polyHasWords() {
+  if (_polyWords !== null) return _polyWords;
+  try {
+    _polyWords = stmt("SELECT COUNT(*) c FROM pragma_table_info('poly_contents') WHERE name='words'").get().c > 0;
+  } catch (e) { _polyWords = false; }
+  return _polyWords;
+}
+
+function _wordCount(s) {
+  const txt = String(s || '').replace(/```[\s\S]*?```/g, ' ');
+  const han = (txt.match(/[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/g) || []).length;
+  const latin = (txt.match(/[A-Za-z0-9][A-Za-z0-9'’-]*/g) || []).length;
+  return han + latin;
+}
+
+// P0-3 / P0-4：启动时一次性库级升级（WAL + 排序索引 + poly_contents.words 字段/回填）。
+// 只做幂等操作；数据目录只读时整体降级（不抛错，站点照常服务）。
+let _upgraded = false;
+function upgrade() {
+  if (_upgraded) return { ok: true, skipped: true };
+  _upgraded = true;
+  const out = { ok: false, wal: false, indexes: 0, words: 0 };
+  let w = null;
+  try {
+    w = new DatabaseSync(DB_FILE);
+    w.exec('PRAGMA busy_timeout = 5000');
+    try {
+      const m = w.prepare('PRAGMA journal_mode = WAL').get();
+      out.wal = String((m && (m.journal_mode || Object.values(m)[0])) || '').toLowerCase() === 'wal';
+    } catch (e) { out.walErr = e.message; }
+    for (const p of ['PRAGMA synchronous = NORMAL', 'PRAGMA temp_store = MEMORY', 'PRAGMA cache_size = -16000']) {
+      try { w.exec(p); } catch (e) {  }
+    }
+    for (const sql of [
+      'CREATE INDEX IF NOT EXISTS idx_contents_pub ON contents(type, status, published_at DESC, id DESC) WHERE deleted_at IS NULL',
+      'CREATE INDEX IF NOT EXISTS idx_poly_lang_status ON poly_contents(lang, status)',
+    ]) {
+      try { w.exec(sql); out.indexes++; } catch (e) { out.idxErr = e.message; }
+    }
+    // 新索引是旧 idx_contents_live 的超集（多了 id DESC），去掉旧索引避免双份维护
+    try { w.exec('DROP INDEX IF EXISTS idx_contents_live'); } catch (e) {  }
+    try {
+      const has = w.prepare("SELECT COUNT(*) c FROM pragma_table_info('poly_contents') WHERE name='words'").get().c > 0;
+      if (!has) w.exec('ALTER TABLE poly_contents ADD COLUMN words INTEGER NOT NULL DEFAULT 0');
+      const todo = [];
+      for (const t of ['contents', 'poly_contents']) {
+        try {
+          for (const r of w.prepare(`SELECT id, content FROM ${t} WHERE COALESCE(words,0)=0 AND content IS NOT NULL AND content<>''`).all()) {
+            todo.push([t, r.id, _wordCount(r.content)]);
+          }
+        } catch (e) {  }
+      }
+      if (todo.length) {
+        w.exec('BEGIN');
+        try {
+          for (const [t, id, n] of todo) w.prepare(`UPDATE ${t} SET words=? WHERE id=?`).run(n, id);
+          w.exec('COMMIT');
+        } catch (e) { try { w.exec('ROLLBACK'); } catch (e2) {  } throw e; }
+        out.words = todo.length;
+      }
+    } catch (e) { out.wordsErr = e.message; }
+    _polyWords = null;
+    out.ok = true;
+  } catch (e) { out.err = e.message; }
+  finally { try { if (w) w.close(); } catch (e) {  } }
+  return out;
 }
 
 let _optCache = null;
@@ -34,7 +124,7 @@ function options() {
   if (_optCache && now - _optAt < TTL) return _optCache;
   const d = open();
   const o = {};
-  for (const r of d.prepare('SELECT name, value FROM options').all()) {
+  for (const r of stmt('SELECT name, value FROM options').all()) {
     o[r.name] = r.value;
   }
   _optCache = o;
@@ -166,17 +256,24 @@ function listPosts(lang, page, opts) {
   const off = (p - 1) * per;
 
   if (!lang || lang === DEFAULT_LANG) {
-    const total = d.prepare(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='post'`).get().c;
-    const rows = d.prepare(`SELECT id, title, slug, excerpt, content, published_at, views, pub_y, pub_m
+    const total = stmt(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='post'`).get().c;
+    // P0-2：列表只需要摘要（视图最多取前 ~200 字）和字数，不把整篇正文搬进内存
+    const rows = stmt(`SELECT id, title, slug, excerpt,
+        COALESCE(substr(content, 1, 400), '') AS content,
+        COALESCE(words, 0) AS words, length(content) AS content_len,
+        published_at, views, pub_y, pub_m
       FROM contents WHERE ${PUB()} AND type='post'
       ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`).all(per, off);
     return { rows: rows.map(r => ({ ...r, lang: DEFAULT_LANG })), total, page: p, perPage: per, pages: Math.max(1, Math.ceil(total / per)) };
   }
 
-  const total = d.prepare(`SELECT COUNT(*) c FROM poly_contents p
+  const total = stmt(`SELECT COUNT(*) c FROM poly_contents p
     JOIN contents c ON c.id=p.group_id
     WHERE p.lang=? AND p.status='publish' AND ${PUB('c')} AND c.type='post'`).get(lang).c;
-  const rows = d.prepare(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt, p.content,
+  const pw = polyHasWords() ? ', COALESCE(p.words, 0) AS words' : ', 0 AS words';
+  const rows = stmt(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt,
+      COALESCE(substr(p.content, 1, 400), '') AS content,
+      length(p.content) AS content_len${pw},
       c.published_at, c.views, c.pub_y, c.pub_m
     FROM poly_contents p JOIN contents c ON c.id=p.group_id
     WHERE p.lang=? AND p.status='publish' AND ${PUB('c')} AND c.type='post'
@@ -187,11 +284,11 @@ function listPosts(lang, page, opts) {
 function findBySlug(slug, lang) {
   const d = open();
   if (!lang || lang === DEFAULT_LANG) {
-    const c = d.prepare(`SELECT * FROM contents WHERE slug=? AND ${PUB()}`).get(slug);
+    const c = stmt(`SELECT * FROM contents WHERE slug=? AND ${PUB()}`).get(slug);
     if (!c) return null;
     return { ...c, lang: DEFAULT_LANG };
   }
-  const row = d.prepare(`SELECT p.*, c.published_at, c.views, c.type AS ctype, c.author_id,
+  const row = stmt(`SELECT p.*, c.published_at, c.views, c.type AS ctype, c.author_id,
       c.pub_y, c.pub_m, c.allow_comment, c.updated_at AS cupdated
     FROM poly_contents p JOIN contents c ON c.id=p.group_id
     WHERE p.lang=? AND p.slug=? AND p.status='publish' AND ${PUB('c')}`).get(lang, slug);
@@ -202,15 +299,16 @@ function findBySlug(slug, lang) {
     content: row.content, published_at: row.published_at, views: row.views,
     author_id: row.author_id, pub_y: row.pub_y, pub_m: row.pub_m,
     allow_comment: row.allow_comment, updated_at: row.cupdated, lang,
+    words: Number(row.words) || 0,
   };
 }
 
 function translations(groupId) {
   const d = open();
-  const base = d.prepare('SELECT id, slug, title, type FROM contents WHERE id=?').get(groupId);
+  const base = stmt('SELECT id, slug, title, type FROM contents WHERE id=?').get(groupId);
   if (!base) return [];
   const out = [{ lang: DEFAULT_LANG, slug: base.slug, title: base.title, type: base.type }];
-  for (const r of d.prepare(`SELECT lang, slug, title FROM poly_contents
+  for (const r of stmt(`SELECT lang, slug, title FROM poly_contents
     WHERE group_id=? AND status='publish'`).all(groupId)) {
     out.push({ lang: r.lang, slug: r.slug, title: r.title, type: base.type });
   }
@@ -221,22 +319,22 @@ function translations(groupId) {
 function metaBySlug(type, slug, lang) {
   const now = Date.now();
   const d = open();
-  const exact = d.prepare('SELECT * FROM metas WHERE type=? AND slug=?').get(type, slug);
+  const exact = stmt('SELECT * FROM metas WHERE type=? AND slug=?').get(type, slug);
   if (exact) return exact;
 
   
   const m = /^([tc])(\d+)$/.exec(String(slug || ''));
   if (m) {
-    const row = d.prepare('SELECT * FROM metas WHERE id=?').get(Number(m[2]));
+    const row = stmt('SELECT * FROM metas WHERE id=?').get(Number(m[2]));
     if (row && row.type === type) return row;
   }
 
   if (!lang || lang === DEFAULT_LANG) return null;
-  for (const x of d.prepare('SELECT id,type,slug,slug_i18n FROM metas WHERE type=?').all(type)) {
+  for (const x of stmt('SELECT id,type,slug,slug_i18n FROM metas WHERE type=?').all(type)) {
     try {
       const o = JSON.parse(x.slug_i18n || '{}');
       if (o && o[lang] === slug) {
-        return d.prepare('SELECT * FROM metas WHERE id=?').get(x.id);
+        return stmt('SELECT * FROM metas WHERE id=?').get(x.id);
       }
     } catch (e) {  }
   }
@@ -284,16 +382,16 @@ function listByMeta(metaId, lang, page) {
 
   if (!lang || lang === DEFAULT_LANG) {
     const cond = `${PUB()} AND type='post' AND id IN (SELECT content_id FROM relationships WHERE meta_id=?)`;
-    const total = d.prepare(`SELECT COUNT(*) c FROM contents WHERE ${cond}`).get(metaId).c;
-    const rows = d.prepare(`SELECT id,title,slug,excerpt,published_at,views FROM contents
+    const total = stmt(`SELECT COUNT(*) c FROM contents WHERE ${cond}`).get(metaId).c;
+    const rows = stmt(`SELECT id,title,slug,excerpt,published_at,views FROM contents
       WHERE ${cond} ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`).all(metaId, PER_PAGE, off);
     return { rows: rows.map(r => ({ ...r, lang: DEFAULT_LANG })), total, page: p, perPage: PER_PAGE, pages: Math.max(1, Math.ceil(total / PER_PAGE)) };
   }
 
   const cond = `p.lang=? AND p.status='publish' AND ${PUB('c')} AND c.type='post'
     AND c.id IN (SELECT content_id FROM relationships WHERE meta_id=?)`;
-  const total = d.prepare(`SELECT COUNT(*) c FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}`).get(lang, metaId).c;
-  const rows = d.prepare(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt, c.published_at, c.views
+  const total = stmt(`SELECT COUNT(*) c FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}`).get(lang, metaId).c;
+  const rows = stmt(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt, c.published_at, c.views
     FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}
     ORDER BY c.published_at DESC, c.id DESC LIMIT ? OFFSET ?`).all(lang, metaId, PER_PAGE, off);
   return { rows: rows.map(r => ({ ...r, lang })), total, page: p, perPage: PER_PAGE, pages: Math.max(1, Math.ceil(total / PER_PAGE)) };
@@ -307,13 +405,13 @@ function topByMeta(metaId, lang, limit, opts) {
   const dir = (opts && opts.asc) ? 'ASC' : 'DESC';
 
   if (!lang || lang === DEFAULT_LANG) {
-    return d.prepare(`SELECT id,title,slug,published_at FROM contents
+    return stmt(`SELECT id,title,slug,published_at FROM contents
       WHERE ${PUB()} AND type='post' AND id IN (SELECT content_id FROM relationships WHERE meta_id=?)
       ORDER BY published_at ${dir}, id ${dir} LIMIT ?`).all(metaId, n)
       .map(r => ({ ...r, lang: DEFAULT_LANG }));
   }
 
-  return d.prepare(`SELECT p.group_id AS id, p.title, p.slug, c.published_at
+  return stmt(`SELECT p.group_id AS id, p.title, p.slug, c.published_at
     FROM poly_contents p JOIN contents c ON c.id=p.group_id
     WHERE p.lang=? AND p.status='publish' AND ${PUB('c')} AND c.type='post'
       AND c.id IN (SELECT content_id FROM relationships WHERE meta_id=?)
@@ -322,7 +420,7 @@ function topByMeta(metaId, lang, limit, opts) {
 }
 
 function categories(lang) {  const d = open();
-  return d.prepare(`SELECT m.*, COUNT(c.id) AS cnt
+  return stmt(`SELECT m.*, COUNT(c.id) AS cnt
     FROM metas m
     LEFT JOIN relationships r ON r.meta_id = m.id
     LEFT JOIN contents c ON c.id = r.content_id AND ${PUB('c')} AND c.type='post'
@@ -334,7 +432,7 @@ function categories(lang) {  const d = open();
 
 function tags(lang, limit) {
   const d = open();
-  return d.prepare(`SELECT m.*, COUNT(c.id) AS cnt
+  return stmt(`SELECT m.*, COUNT(c.id) AS cnt
     FROM metas m
     LEFT JOIN relationships r ON r.meta_id = m.id
     LEFT JOIN contents c ON c.id = r.content_id AND ${PUB('c')} AND c.type='post'
@@ -360,7 +458,7 @@ function navCounts() {
   if (_navCache && _navKey === key && now - _navAt < TTL) return _navCache;
   const d = open();
   const one = (sql) => {
-    try { return d.prepare(sql).get().n || 0; } catch (e) { return 0; }
+    try { return stmt(sql).get().n || 0; } catch (e) { return 0; }
   };
   const byType = (type) => one(`SELECT COUNT(DISTINCT r.meta_id) n
     FROM relationships r
@@ -385,7 +483,7 @@ function navCounts() {
 
 function allTags(lang) {
   const d = open();
-  return d.prepare(`SELECT m.*, COUNT(c.id) AS cnt
+  return stmt(`SELECT m.*, COUNT(c.id) AS cnt
     FROM metas m
     LEFT JOIN relationships r ON r.meta_id = m.id
     LEFT JOIN contents c ON c.id = r.content_id AND ${PUB('c')}
@@ -400,7 +498,7 @@ function allTags(lang) {
 function factsOf(contentId) {
   const out = {};
   try {
-    const rows = open().prepare('SELECT name, value FROM fields WHERE content_id=?').all(Number(contentId) || 0);
+    const rows = stmt('SELECT name, value FROM fields WHERE content_id=?').all(Number(contentId) || 0);
     for (const r of rows) {
       const n = String(r.name || '');
       const v = String(r.value == null ? '' : r.value).trim();
@@ -413,7 +511,7 @@ function factsOf(contentId) {
 
 function metasOf(contentId, lang) {
   const d = open();
-  const rows = d.prepare(`SELECT m.* FROM relationships r JOIN metas m ON m.id=r.meta_id
+  const rows = stmt(`SELECT m.* FROM relationships r JOIN metas m ON m.id=r.meta_id
     WHERE r.content_id=? ORDER BY m.type, m."order", m.id`).all(contentId);
   return {
     cats: rows.filter(m => m.type === 'category').map(m => ({ ...m, name: metaName(m, lang), urlSlug: metaSlug(m, lang) })),
@@ -429,14 +527,14 @@ function adjacentOf(contentId, lang) {
   if (!id) return { prev: null, next: null };
 
   
-  const cat = d.prepare(`SELECT m.id, m.slug FROM relationships r JOIN metas m ON m.id=r.meta_id
+  const cat = stmt(`SELECT m.id, m.slug FROM relationships r JOIN metas m ON m.id=r.meta_id
     WHERE r.content_id=? AND m.type='category' ORDER BY m."order", m.id LIMIT 1`).get(id);
   if (!cat) return { prev: null, next: null };
 
   const L = (!lang || lang === DEFAULT_LANG) ? DEFAULT_LANG : lang;
 
   if (L === DEFAULT_LANG) {
-    const rows = d.prepare(`SELECT c.id, c.title, c.slug, c.published_at FROM contents c
+    const rows = stmt(`SELECT c.id, c.title, c.slug, c.published_at FROM contents c
       JOIN relationships r ON r.content_id=c.id
       WHERE ${PUB()} AND c.type='post' AND r.meta_id=?
       ORDER BY c.published_at ASC, c.id ASC`).all(cat.id);
@@ -448,7 +546,7 @@ function adjacentOf(contentId, lang) {
 
   
   
-  const rows = d.prepare(`SELECT c.id, c.published_at, p.title, p.slug
+  const rows = stmt(`SELECT c.id, c.published_at, p.title, p.slug
     FROM contents c
     JOIN relationships r ON r.content_id=c.id
     LEFT JOIN poly_contents p ON p.group_id=c.id AND p.lang=?
@@ -462,7 +560,7 @@ function adjacentOf(contentId, lang) {
 
 function archiveMonths() {
   const d = open();
-  return d.prepare(`SELECT pub_y y, pub_m m, COUNT(*) n FROM contents
+  return stmt(`SELECT pub_y y, pub_m m, COUNT(*) n FROM contents
     WHERE ${PUB()} AND type='post' AND pub_y>0 GROUP BY pub_y, pub_m ORDER BY pub_y DESC, pub_m DESC`).all();
 }
 
@@ -474,16 +572,16 @@ function listByArchive(y, m, lang, page) {
   const args = m ? [y, m] : [y];
 
   if (!lang || lang === DEFAULT_LANG) {
-    const total = d.prepare(`SELECT COUNT(*) c FROM contents c WHERE ${PUB('c')} AND c.type='post' AND ${w}`).get(...args).c;
-    const rows = d.prepare(`SELECT id,title,slug,excerpt,published_at,views FROM contents c
+    const total = stmt(`SELECT COUNT(*) c FROM contents c WHERE ${PUB('c')} AND c.type='post' AND ${w}`).get(...args).c;
+    const rows = stmt(`SELECT id,title,slug,excerpt,published_at,views FROM contents c
       WHERE ${PUB('c')} AND c.type='post' AND ${w}
       ORDER BY published_at DESC, id DESC LIMIT ? OFFSET ?`).all(...args, PER_PAGE, off);
     return { rows: rows.map(r => ({ ...r, lang: DEFAULT_LANG })), total, page: p, perPage: PER_PAGE, pages: Math.max(1, Math.ceil(total / PER_PAGE)) };
   }
 
   const cond = `p.lang=? AND p.status='publish' AND ${PUB('c')} AND c.type='post' AND ${w}`;
-  const total = d.prepare(`SELECT COUNT(*) c FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}`).get(lang, ...args).c;
-  const rows = d.prepare(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt, c.published_at, c.views
+  const total = stmt(`SELECT COUNT(*) c FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}`).get(lang, ...args).c;
+  const rows = stmt(`SELECT p.group_id AS id, p.title, p.slug, p.excerpt, c.published_at, c.views
     FROM poly_contents p JOIN contents c ON c.id=p.group_id WHERE ${cond}
     ORDER BY c.published_at DESC, c.id DESC LIMIT ? OFFSET ?`).all(lang, ...args, PER_PAGE, off);
   return { rows: rows.map(r => ({ ...r, lang })), total, page: p, perPage: PER_PAGE, pages: Math.max(1, Math.ceil(total / PER_PAGE)) };
@@ -574,7 +672,7 @@ function search(q, lang, page, opts) {
       FROM ${T} WHERE ${where0} AND (${L.cond})
       ORDER BY score DESC, published_at DESC, id DESC`;
     const args = [...L.scoreArgs, ...extraArgs, ...(L.hitArgs || []), ...baseArgs, ...L.whereArgs];
-    const rows = d.prepare(sql).all(...args);
+    const rows = stmt(sql).all(...args);
     return new Map(rows.map(r => [r.id, r]));
   }
 
@@ -614,9 +712,9 @@ function search(q, lang, page, opts) {
 function siteCounts() {
   const d = open();
   return {
-    posts: d.prepare(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='post'`).get().c,
-    pages: d.prepare(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='page'`).get().c,
-    views: d.prepare(`SELECT COALESCE(SUM(views),0) v FROM contents WHERE ${PUB()}`).get().v,
+    posts: stmt(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='post'`).get().c,
+    pages: stmt(`SELECT COUNT(*) c FROM contents WHERE ${PUB()} AND type='page'`).get().c,
+    views: stmt(`SELECT COALESCE(SUM(views),0) v FROM contents WHERE ${PUB()}`).get().v,
   };
 }
 
@@ -625,7 +723,7 @@ function latest(lang, n) {
 }
 
 module.exports = {
-  open, reload, options, opt, optL, num, languages, i18nOn,
+  open, stmt, upgrade, reload, options, opt, optL, num, languages, i18nOn,
   
   PUB,
   

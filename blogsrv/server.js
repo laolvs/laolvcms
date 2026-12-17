@@ -55,7 +55,7 @@ const LG = require('./lib/login-guard');
 const BBS_ORIGIN = (process.env.BBS_ORIGIN || process.env.CH_BBS || 'http://bbssrv:3400')
   .replace(/\/$/, '');
 const THEME_DIR = path.join(__dirname, 'themes');
-const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'data', 'uploads');
+const UPLOAD_DIR = path.resolve(process.env.UPLOAD_DIR || path.join(__dirname, 'data', 'uploads'));
 const BUILD = String(Date.now()).slice(-8);
 
 const PALETTE_ENV = process.env.PALETTE || 'laolv';
@@ -94,17 +94,32 @@ const MIME = {
   '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm',
 };
 
-function sendFile(res, file, cacheSeconds, forceType) {
+// S0-1：上传目录里这些类型同源直出会执行脚本（存储型 XSS），一律降级为附件下载
+const UNSAFE_INLINE_EXT = new Set(['.svg', '.svgz', '.html', '.htm', '.xhtml', '.xml', '.mhtml', '.shtml']);
+
+function sendFile(res, file, cacheSeconds, forceType, opts) {
   let st;
   try { st = fs.statSync(file); } catch (e) { return false; }
   if (!st.isFile()) return false;
   const ext = path.extname(file).toLowerCase();
-  res.writeHead(200, {
-    'Content-Type': forceType || MIME[ext] || 'application/octet-stream',
+  const isUpload = !!(opts && opts.upload);
+  const unsafe = isUpload && UNSAFE_INLINE_EXT.has(ext);
+  const headers = {
+    'Content-Type': unsafe ? 'application/octet-stream' : (forceType || MIME[ext] || 'application/octet-stream'),
     'Content-Length': st.size,
     'Cache-Control': cacheSeconds ? `public, max-age=${cacheSeconds}` : 'no-cache',
     'Last-Modified': st.mtime.toUTCString(),
-  });
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (unsafe) {
+    const base = path.basename(file);
+    const ascii = base.replace(/["\\\r\n]/g, '_').replace(/[^\x20-\x7e]/g, '_');
+    headers['Content-Disposition'] = `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(base)}`;
+    headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+  } else if (isUpload) {
+    headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(file).pipe(res);
   return true;
 }
@@ -118,9 +133,13 @@ const SEC_HEADERS = {
 
 
 const { stripComments } = require('./lib/html-strip');
+// P0-5：去注释做成开关。实测单次 0.13ms/页（1.1 版方案里估的 1–3ms 偏高），
+// 而它同时兜着「模板注释不外泄」（安全闸门 #12），所以默认保持开启；
+// 排障/压测需要对比时用 STRIP_HTML=0 关掉。
+const STRIP_HTML = String(process.env.STRIP_HTML || '1') !== '0';
 
 function html(res, body, code, cacheable, extra) {
-  const cleaned = stripComments(body);
+  const cleaned = STRIP_HTML ? stripComments(body) : body;
   const buf = Buffer.from(cleaned, 'utf8');
   const st = code || 200;
   const ok = st === 200 && cacheable === true;
@@ -226,21 +245,28 @@ Sitemap: ${SITE}/sitemap.xml
 `;
 }
 
+// P1-3：按 Buffer 收再整体解码，避免多字节 UTF-8 被分片切断（原先 d += chunk 按字符转）
 function readForm(req, limit = 8192) {
   return new Promise(resolve => {
-    let d = '';
+    const chunks = [];
     let n = 0;
+    let done = false;
     req.on('data', c => {
+      if (done) return;
       n += c.length;
-      if (n > limit) { req.destroy(); return resolve({}); }
-      d += c;
+      if (n > limit) { done = true; req.destroy(); return resolve({}); }
+      chunks.push(c);
     });
     req.on('end', () => {
+      if (done) return;
+      done = true;
       const o = {};
-      for (const [k, v] of new URLSearchParams(d)) o[k] = v;
+      try {
+        for (const [k, v] of new URLSearchParams(Buffer.concat(chunks).toString('utf8'))) o[k] = v;
+      } catch (e) {  }
       resolve(o);
     });
-    req.on('error', () => resolve({}));
+    req.on('error', () => { if (!done) { done = true; resolve({}); } });
   });
 }
 
@@ -627,31 +653,80 @@ async function handleDomains(req, res, url, route, lang) {
 
 
 
-function clientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  if (xff) return xff;
-  return String(req.socket && req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+// 只信任来自本机/内网反代（Caddy 容器）的连接上的 X-Real-IP；
+// 外网直连时忽略客户端自带的转发头（否则伪造 X-Real-IP 就能绕过限流）。
+function isTrustedProxy(ip) {
+  const s = String(ip || '').replace(/^::ffff:/, '');
+  if (!s) return false;
+  if (s === '::1' || s === '127.0.0.1') return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(s);
+  if (!m) return /^f[cd]/i.test(s);
+  const a = Number(m[1]), b = Number(m[2]);
+  return a === 10 || a === 127 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
 }
+
+function clientIp(req) {
+  const sock = String(req.socket && req.socket.remoteAddress || '').replace(/^::ffff:/, '');
+  if (isTrustedProxy(sock)) {
+    // 生产 Caddy：header_up X-Real-IP {CF-Connecting-IP}（同时覆写 X-Forwarded-For）
+    const xr = String(req.headers['x-real-ip'] || '').trim();
+    if (xr) return xr.replace(/^::ffff:/, '');
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (xff.length) return xff[xff.length - 1];
+    return sock;
+  }
+  return sock;
+}
+
+// S1-5：去掉 'blogsrv-vote' 硬编码回退。没配 SALT 时用 data 目录下持久化的随机密钥
+// （首次启动生成，0600；不落进代码仓库，也不会因为重启导致 ip_hash 全变）。
+const SALT = (() => {
+  const v = String(process.env.SALT || '').trim();
+  if (v) return v;
+  try {
+    const dir = path.dirname(process.env.CONTENT_DB || path.join(__dirname, 'data', 'content.db'));
+    const f = path.join(dir, '.salt');
+    try {
+      const cur = fs.readFileSync(f, 'utf8').trim();
+      if (cur.length >= 32) return cur;
+    } catch (e) {  }
+    const nv = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(f, nv + '\n', { mode: 0o600 });
+    console.log('[salt] 已生成 data/.salt（随机密钥，替代硬编码默认值）');
+    return nv;
+  } catch (e) {
+    console.error('[salt] 无法持久化随机密钥，使用进程内临时值：', e && e.message);
+    return crypto.randomBytes(32).toString('hex');
+  }
+})();
 
 function ipHash(req) {
   const ip = clientIp(req);
   if (!ip) return '';
   return crypto.createHash('sha256')
-    .update(ip + '|' + (process.env.SALT || 'blogsrv-vote'))
+    .update(ip + '|' + SALT)
     .digest('hex').slice(0, 24);
 }
 
+// S0-2：同源校验收敛到 lib/origin-check.js（admin-api.js 共用同一出口）
+const ORIGIN_CHECK = require('./lib/origin-check');
+const RATE_GATE = require('./lib/rate-gate');
+
 function sameOrigin(req) {
-  const host = String(req.headers.host || '').toLowerCase();
-  const pick = h => {
-    const v = req.headers[h];
-    if (!v) return null;
-    try { return new URL(v).host.toLowerCase(); } catch (e) { return null; }
-  };
-  const o = pick('origin');
-  if (o) return o === host;
-  const r = pick('referer');
-  return r ? r === host : false;
+  return ORIGIN_CHECK.sameOrigin(req);
+}
+
+function tooMany(res, info) {
+  const buf = Buffer.from('请求太频繁了，请稍后再试。', 'utf8');
+  res.writeHead(429, {
+    'Content-Type': 'text/plain; charset=utf-8',
+    'Content-Length': buf.length,
+    'Cache-Control': 'no-store',
+    'Retry-After': String((info && info.retryAfter) || 60),
+    'X-Content-Type-Options': 'nosniff',
+  });
+  res.end(buf);
 }
 
 
@@ -1662,6 +1737,17 @@ async function handle(req, res) {
   try { pathname = decodeURIComponent(url.pathname); }
   catch (e) { return text(res, 'bad path', null, 400); }
 
+  // S0-2：Host 白名单。伪造 Host（如 evil.com）直接 421，不进入业务逻辑
+  if (!ORIGIN_CHECK.hostAllowed(req.headers.host)) {
+    return text(res, 'misdirected request', null, 421);
+  }
+
+  // S0-4：统一限流闸门（搜索/评论/投票/订阅/上传/admin-api/api）
+  try {
+    const rg = RATE_GATE.check(req, pathname, clientIp(req));
+    if (rg) return tooMany(res, rg);
+  } catch (e) { console.error('[rate-gate]', e && e.message); }
+
   
   
   if (url.searchParams.has('as') && (pathname === '/admin' || pathname.startsWith('/admin/'))) {
@@ -1752,7 +1838,7 @@ async function handle(req, res) {
     const rel = pathname.replace(/^\/uploads\//, '');
     const file = path.join(UPLOAD_DIR, rel);
     if (!file.startsWith(UPLOAD_DIR + path.sep)) return text(res, 'forbidden', null, 403);
-    if (sendFile(res, file, 2592000)) return;   
+    if (sendFile(res, file, 2592000, null, { upload: true })) return;   
     return text(res, 'not found', null, 404);
   }
 
@@ -3701,6 +3787,26 @@ const server = http.createServer((req, res) => {
       else res.end();
     });
 });
+
+// P1-4：显式 HTTP 超时。keepAlive 要大于 Caddy upstream 空闲；requestTimeout 防慢速攻击
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 120000;
+
+// P0-3 / P0-4：启动时一次性库级升级（WAL + 索引 + words 回填）；幂等，只读目录下自动降级
+try {
+  const u = D.upgrade();
+  if (u && u.err) console.error('[db] 升级失败（照常服务）：', u.err);
+  else if (u && !u.skipped) console.log(`[db] 升级完成：WAL=${u.wal} 索引=${u.indexes} 字数回填=${u.words}${u.walErr ? ' walErr=' + u.walErr : ''}`);
+} catch (e) { console.error('[db] 升级异常（照常服务）：', e && e.message); }
+
+// S0-3 配套：过期会话启动清一次 + 每 6 小时清一次（原先只在 createSession 时顺带清）
+try {
+  const _clean = () => { try { LA.cleanup(LA.db()); } catch (e) { } };
+  _clean();
+  const _ct = setInterval(_clean, 6 * 3600 * 1000);
+  if (_ct.unref) _ct.unref();
+} catch (e) { console.error('[session] 清理任务启动失败：', e && e.message); }
 
 
 try {

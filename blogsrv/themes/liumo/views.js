@@ -59,12 +59,13 @@ function shortDate(s) {
 }
 
 
-function kwords(lang, text) {
+function kwords(lang, text, words) {
+  const w = Number(words);
   const s = String(text || '').replace(/```[\s\S]*?```/g, ' ').replace(/<[^>]+>/g, ' ')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1');
   const cn = (s.match(/[\u4e00-\u9fa5]/g) || []).length;
   const en = (s.match(/[a-zA-Z]+/g) || []).length;
-  const n = cn + en;
+  const n = (Number.isFinite(w) && w > 0) ? Math.round(w) : (cn + en);
   if (!n) return '';
   const k = n / 1000;
   const cu = T_(lang, 'ui.chars_unit', '字'), ku = T_(lang, 'ui.kchars_unit', '千字');
@@ -258,7 +259,7 @@ function postItem(lang, r, no, cats) {
   const href = R.postUrl(lang, r.slug);
   const img = coverOf(r);
   const sum = summaryOf(r, 190);
-  const kw = kwords(lang, r.content);
+  const kw = kwords(lang, r.content, r.words);
 
   
   const bits = [];
@@ -329,7 +330,7 @@ function single(ctx) {
   const metaBits = [];
   if (nick) metaBits.push(`<span>${esc(nick)}</span>`);
   if (item.published_at) metaBits.push(`<time datetime="${esc(String(item.published_at).replace(' ', 'T') + 'Z')}">${esc(fmtDate(lang, item.published_at))}</time>`);
-  const kw = kwords(lang, item.content);
+  const kw = kwords(lang, item.content, item.words);
   if (kw) metaBits.push(`<span>${esc(kw)}</span>`);
   if (N(item.views)) metaBits.push(`<span>${N(item.views)} ${esc(T_(lang, 'ui.views_unit', '次阅读'))}</span>`);
   const meta = metaBits.length ? `<div class="lm-post-meta">${metaBits.join('<span class="lm-dot">·</span>')}</div>` : '';
