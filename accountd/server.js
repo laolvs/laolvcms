@@ -384,7 +384,9 @@ route('POST', '/api/login', async (req, res) => {
     return json(res, 401, { ok: false, err: '账号或密码不对' });
   }
   clearFail(key);
-  killUserSessions(u.id, parseCookies(req)[COOKIE_NAME]); // 轮换：登录成功换新 token
+  // 轮换：只作废本次请求自带的旧 token（防会话固定）；不动该用户其它设备的会话
+  const _oldTok = parseCookies(req)[COOKIE_NAME];
+  if (_oldTok && _oldTok.length === 64) db.prepare('DELETE FROM sessions WHERE token=?').run(_oldTok);
 
   const t = now();
   if (v.needUpgrade) {
@@ -662,14 +664,7 @@ function keyOk(req, header, envName) {
 }
 
 
-function publicUser(u) {
-  return {
-    id: u.id, username: u.username, nickname: u.nickname,
-    avatar: u.avatar || '', bio: u.bio || '',
-    role: u.role, tier: u.tier || '',
-  };
-}
-
+// 注意：publicUser 只有上面那一个定义（这里曾重复定义，把 approved/avatar/social/createdAt 覆盖丢了）
 
 async function ssoIssue(req, res, byKey) {
   
