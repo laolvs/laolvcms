@@ -81,7 +81,7 @@ async function act(cookie, form) {
     
     d.prepare('INSERT INTO users(username,email,password,role,display_name,bio,avatar,website,last_login_ip,status,must_change_pw,created_at,updated_at)'
       + ' VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)')
-      .run(username, String(form.email || '').trim(), bcrypt.hashSync(pw, 10), role,
+      .run(username, String(form.email || '').trim(), bcrypt.hashSync(pw, 12), role,
         String(form.nickname || username).slice(0, 20), '', '', '', '', 'active', autoPw ? 1 : 0, t, t);
     return {
       ok: true, msg: `已创建，初始密码只显示这一次：${pw}`, strong: true,
@@ -113,9 +113,9 @@ async function act(cookie, form) {
 
   if (op === 'resetpw') {
     const pw = String(form.pw || '').trim() || genPassword(12);
-    if (pw.length < 6) return { ok: false, err: '密码至少 6 位' };
+    if (pw.length < 8) return { ok: false, err: '密码至少 8 位' };
     d.prepare('UPDATE users SET password=?,updated_at=? WHERE id=?')
-      .run(bcrypt.hashSync(pw, 10), new Date().toISOString(), id);
+      .run(bcrypt.hashSync(pw, 12), new Date().toISOString(), id);
     try { d.prepare('DELETE FROM sessions WHERE user_id=?').run(id); } catch (e) {  }
     return { ok: true, msg: `新密码已生成，只显示这一次：${pw}`, strong: true };
   }

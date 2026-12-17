@@ -102,102 +102,18 @@ function saveImage(buf, ext, alt) {
   return { url: '/uploads/' + ym + '/' + name, name, bytes: buf.length, alt: alt || '' };
 }
 
-const dns = require('dns');
-
-function isPrivateIp(ip) {
-  const s = String(ip || '').toLowerCase();
-  if (!s) return true;                       
-
-  if (s.includes(':')) {
-    if (s === '::1' || s === '::') return true;
-    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(s);
-    if (m) return isPrivateIp(m[1]);
-    if (/^f[cd][0-9a-f]{2}:/.test(s)) return true;
-    if (/^fe[89ab][0-9a-f]:/.test(s)) return true;
-    if (/^ff[0-9a-f]{2}:/.test(s)) return true;
-    return false;
-  }
-
-  const parts = s.split('.').map(Number);
-  if (parts.length !== 4 || parts.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return true;
-  const [a, b] = parts;
-  if (a === 0) return true;                              
-  if (a === 10) return true;                             
-  if (a === 127) return true;                            
-  if (a === 169 && b === 254) return true;               
-  if (a === 172 && b >= 16 && b <= 31) return true;      
-  if (a === 192 && b === 168) return true;               
-  if (a === 100 && b >= 64 && b <= 127) return true;     
-  if (a >= 224) return true;                             
-  if (a === 192 && b === 0) return true;                 
-  if (a === 198 && (b === 18 || b === 19)) return true;  
-  return false;
-}
-
-function hostIsSafe(hostname) {
-  return new Promise(resolve => {
-    const h = String(hostname || '').replace(/^\[|\]$/g, '');
-    if (!h) return resolve(false);
-    if (/^\d+\.\d+\.\d+\.\d+$/.test(h) || h.includes(':')) {
-      return resolve(!isPrivateIp(h));
-    }
-    if (/^(localhost|.*\.local|.*\.internal|.*\.localhost)$/i.test(h)) return resolve(false);
-
-    dns.lookup(h, { all: true }, (err, addrs) => {
-      if (err || !addrs || !addrs.length) return resolve(false);
-      resolve(addrs.every(a => !isPrivateIp(a.address)));
-    });
-  });
-}
-
+// S1-1：出站请求统一走 lib/safe-fetch.js（协议/DNS 校验 + 每跳重定向复检 + 超时/体积封顶）
+const SAFE_FETCH = require('./safe-fetch');
+const isPrivateIp = SAFE_FETCH.isPrivateIp;
+const hostIsSafe = SAFE_FETCH.hostIsSafe;
 function fetchRemote(urlStr, redirects = 0) {
-  return new Promise((resolve, reject) => {
-    if (redirects > 3) return reject(new Error('too many redirects'));
-    let u;
-    try { u = new URL(urlStr); } catch (e) { return reject(new Error('bad url')); }
-    if (!/^https?:$/.test(u.protocol)) return reject(new Error('bad protocol'));
-
-    hostIsSafe(u.hostname).then(safe => {
-      if (!safe) return reject(new Error('地址不可用'));
-      doFetch(u, redirects).then(resolve, reject);
-    }, () => reject(new Error('地址不可用')));
-  });
-}
-
-function doFetch(u, redirects) {
-  return new Promise((resolve, reject) => {
-    const mod = u.protocol === 'https:' ? https : http;
-    const req = mod.request({
-      method: 'GET',
-      hostname: u.hostname,
-      port: u.port || (u.protocol === 'https:' ? 443 : 80),
-      path: u.pathname + u.search,
-      timeout: 12000,
-      headers: {
-        'user-agent': 'Mozilla/5.0 (compatible; laolv-blog-imgproxy/1.0)',
-        accept: 'image/*,*/*;q=0.8',
-        referer: u.origin + '/',
-      },
-    }, res => {
-      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        return resolve(fetchRemote(new URL(res.headers.location, u).toString(), redirects + 1));
-      }
-      if (res.statusCode !== 200) { res.resume(); return reject(new Error('http ' + res.statusCode)); }
-      const chunks = [];
-      let n = 0;
-      res.on('data', c => {
-        n += c.length;
-        if (n > MAX_IMG) { req.destroy(); reject(new Error('image too large')); return; }
-        chunks.push(c);
-      });
-      res.on('end', () => resolve(Buffer.concat(chunks)));
-      res.on('error', reject);
-    });
-    req.on('timeout', () => { req.destroy(); reject(new Error('timeout')); });
-    req.on('error', reject);
-    req.end();
-  });
+  return SAFE_FETCH.fetchBuffer(urlStr, {
+    maxBytes: MAX_IMG, timeout: 12000, maxRedirects: Math.max(0, 3 - redirects),
+    headers: {
+      'user-agent': 'Mozilla/5.0 (compatible; laolv-blog-imgproxy/1.0)',
+      accept: 'image/*,*/*;q=0.8',
+    },
+  }).then(r => r.buf);
 }
 
 

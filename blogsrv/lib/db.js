@@ -116,6 +116,8 @@ function reload() {
   _optCache = null; _metaCache = null;
   _optAt = 0; _metaAt = 0;
   if (typeof _navCache !== 'undefined') { _navCache = null; _navAt = 0; }
+  // 配置/内容一变，匿名页面缓存立刻失效（P2-1）
+  try { require('./page-cache').clear(); } catch (e) {  }
 }
 
 
@@ -590,7 +592,11 @@ function listByArchive(y, m, lang, page) {
 
 function search(q, lang, page, opts) {
   const d = open();
-  const kw = String(q || '').trim().slice(0, 80);
+  // P0-3 配套：查询词长度封顶 40 字符（防止超长 LIKE 拖慢全表扫描）；
+  // 单个汉字允许（中文一词一字是正常搜索），其它语言至少 2 个字符。
+  let kw = String(q || '').trim().slice(0, 40);
+  const A0 = require('./search');
+  if (kw.length === 1 && !A0.isCJK(kw)) kw = '';
   if (!kw) return { rows: [], total: 0, page: 1, perPage: PER_PAGE, pages: 1, q: '', plan: null };
   const p = Math.max(1, page | 0);
   const off = (p - 1) * PER_PAGE;

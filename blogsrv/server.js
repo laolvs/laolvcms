@@ -104,13 +104,30 @@ function sendFile(res, file, cacheSeconds, forceType, opts) {
   const ext = path.extname(file).toLowerCase();
   const isUpload = !!(opts && opts.upload);
   const unsafe = isUpload && UNSAFE_INLINE_EXT.has(ext);
+  const etag = 'W/"' + st.mtimeMs.toString(16) + '-' + st.size.toString(16) + '"';
   const headers = {
     'Content-Type': unsafe ? 'application/octet-stream' : (forceType || MIME[ext] || 'application/octet-stream'),
     'Content-Length': st.size,
     'Cache-Control': cacheSeconds ? `public, max-age=${cacheSeconds}` : 'no-cache',
     'Last-Modified': st.mtime.toUTCString(),
+    'ETag': etag,
     'X-Content-Type-Options': 'nosniff',
   };
+  // P1-2：If-None-Match / If-Modified-Since 命中回 304（静态资源与上传图不必重传）
+  try {
+    const hq = (res.req && res.req.headers) || {};
+    const inm = String(hq['if-none-match'] || '');
+    let hit304 = !!inm && inm.split(',').some(t => t.trim() === etag);
+    if (!hit304 && !inm && hq['if-modified-since']) {
+      const t = Date.parse(hq['if-modified-since']);
+      if (Number.isFinite(t) && Math.floor(st.mtimeMs / 1000) <= Math.floor(t / 1000)) hit304 = true;
+    }
+    if (hit304) {
+      res.writeHead(304, { 'ETag': etag, 'Cache-Control': headers['Cache-Control'], 'Last-Modified': headers['Last-Modified'], 'X-Content-Type-Options': 'nosniff' });
+      res.end();
+      return true;
+    }
+  } catch (e) {  }
   if (unsafe) {
     const base = path.basename(file);
     const ascii = base.replace(/["\\\r\n]/g, '_').replace(/[^\x20-\x7e]/g, '_');
@@ -128,6 +145,13 @@ const SEC_HEADERS = {
   'X-Frame-Options': 'SAMEORIGIN',
   'Content-Security-Policy': "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'",
   'Permissions-Policy': 'geolocation=(), microphone=(), camera=(), interest-cohort=()',
+  // S1-4：跨源隔离头（COOP 留 allow-popups 以免挡登录/Passkey 弹窗；CORP 限制别的站 embed 本站资源）
+  'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+  'Cross-Origin-Resource-Policy': 'same-site',
+  // S0-5：CSP 先 Report-Only 收集违规样本（不拦截，不影响现有内联脚本）；稳定后再改 Enforce
+  'Content-Security-Policy-Report-Only': "default-src 'self'; img-src 'self' data: https:; media-src 'self' https:; "
+    + "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; frame-ancestors 'self'; "
+    + "base-uri 'self'; form-action 'self'; object-src 'none'; upgrade-insecure-requests",
 };
 
 
@@ -143,9 +167,10 @@ function html(res, body, code, cacheable, extra) {
   const buf = Buffer.from(cleaned, 'utf8');
   const st = code || 200;
   const ok = st === 200 && cacheable === true;
-  res.writeHead(st, {
-    
-    ...(extra && typeof extra === 'object' ? extra : {}),
+  const xh = (extra && typeof extra === 'object') ? extra : {};
+  const etag = 'W/"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"';
+  const headers = {
+    ...xh,
     'Content-Type': 'text/html; charset=utf-8',
     'Content-Length': buf.length,
     ...(ok
@@ -159,10 +184,32 @@ function html(res, body, code, cacheable, extra) {
         'CDN-Cache-Control': 'no-store',
         'Cloudflare-CDN-Cache-Control': 'no-store',
       }),
+    'ETag': etag,
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     ...SEC_HEADERS,
-  });
+  };
+  // P1-2：If-None-Match 命中回 304（不带正文）
+  try {
+    const inm = String((res.req && res.req.headers && res.req.headers['if-none-match']) || '');
+    if (st === 200 && inm && inm.split(',').some(t => t.trim() === etag)) {
+      res.writeHead(304, {
+        'ETag': etag,
+        'Cache-Control': headers['Cache-Control'],
+        'Content-Length': 0,
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': headers['Referrer-Policy'],
+        ...SEC_HEADERS,
+      });
+      res.end();
+      return;
+    }
+  } catch (e) {  }
+  // P2-1：匿名 HTML 进页面缓存（由 handle() 设置 res._pcKey）
+  if (ok && res._pcKey && !xh['Set-Cookie'] && !xh['set-cookie']) {
+    try { require('./lib/page-cache').set(res._pcKey, { status: st, headers: headers, body: buf }); } catch (e) {  }
+  }
+  res.writeHead(st, headers);
   res.end(buf);
 }
 
@@ -350,18 +397,22 @@ async function handleLoginPost(req, res, url, back, kind) {
     const db = LA.db();
     let user = null;
     if (isReg) {
-      const reg = LA.register(db, username, password, email, nickname);
+      const reg = await LA.registerAsync(db, username, password, email, nickname);
       if (reg.err) return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN }, reg.err, username), 400);
       user = db.prepare('SELECT * FROM users WHERE id=? LIMIT 1').get(reg.id);
     } else {
-      user = LA.verify(db, username, password);
+      user = await LA.verifyAsync(db, username, password);
       if (!user) {
         
         LG.fail(gIn);
+        try { require('./lib/audit').log({ action: 'login.fail', target: username, ip: clientIp(req), detail: 'local' }); } catch (e) {  }
         return html(res, AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, t(lang, 'auth.err_bad'), username), 401);
       }
     }
+    // S0-3：登录成功轮换 token——旧会话立刻作废，防固定会话
+    try { LA.logout(db, req.headers.cookie || ''); } catch (e) {  }
     const token = LA.createSession(db, user, req.headers['user-agent'], clientIp(req));
+    try { require('./lib/audit').log({ action: 'login.ok', target: username, ip: clientIp(req), detail: isReg ? 'register' : 'local' }); } catch (e) {  }
     
     LG.succeed(gIn);
     
@@ -384,7 +435,7 @@ async function handleLoginPost(req, res, url, back, kind) {
   }
   const r = await AUTH.forward(kind, fields, ACCOUNTD, req.headers.cookie || '');
   if (!r.ok) {
-    
+    try { require('./lib/audit').log({ action: 'login.fail', target: username, ip: clientIp(req), detail: 'accountd:' + (r.status || 0) }); } catch (e) {  }
     if (r.status !== 429) LG.fail(gIn);
     return html(res,
       AUTH.pageWithError({ kind, back, build: BUILD, origin: ORIGIN, lang }, r.err || t(lang, isReg ? 'auth.err_reg' : 'auth.err_login'), username), 401);
@@ -1480,12 +1531,15 @@ async function userAction(req, res, url, sub, me, lang, viaMy) {
     const oldPw = String(f.old || '');
     const pw = String(f.pw || '');
     const pw2 = String(f.pw2 || '');
-    if (pw.length < 6) return redirect(res, withCode('err', t(lang, 'uc.pw_short')));
+    const pwErr = LA.passwordPolicy(pw, me.username || '');
+    if (pwErr) return redirect(res, withCode('err', pwErr));
     if (pw !== pw2) return redirect(res, withCode('err', t(lang, 'uc.pw_mismatch')));
     
     if (AUTH_LOCAL) {
-      const rr = LA.changePassword(LA.db(), me.id, oldPw, pw);
-      return redirect(res, rr.err ? withCode('err', rr.err) : withCode('ok', 'pw'));
+      const rr = await LA.changePasswordAsync(LA.db(), me.id, oldPw, pw);
+      if (rr.err) return redirect(res, withCode('err', rr.err));
+      try { require('./lib/audit').log({ me, action: 'password.change', target: me.username, ip: clientIp(req) }); } catch (e) {  }
+      return redirect(res, withCode('ok', 'pw'));
     }
     const r = await AUTH.postApi(ACCOUNTD, 'password', { old: oldPw, pw }, req.headers.cookie || '');
     return redirect(res, r.ok ? withCode('ok', 'pw') : withCode('err', r.err || '修改失败'));
@@ -1595,8 +1649,19 @@ function postJson(target, body, headers) {
 
 function localSession(req) {
   try {
-    
-    return LA.userOf(LA.db(), req.headers.cookie || '');
+    const db = LA.db();
+    const u = LA.userOf(db, req.headers.cookie || '');
+    // S0-3：滑动续期——剩余不足 6 天时续满 7 天，并顺手重发 Cookie（≤1 小时一次）
+    if (u) {
+      try {
+        const t = LA.slideSession(db, req.headers.cookie || '');
+        if (t) {
+          const r0 = require('./lib/req-ctx').currentRes();
+          if (r0 && !r0.headersSent) r0.setHeader('Set-Cookie', LA.cookieHeader(t, cookieDomain()));
+        }
+      } catch (e) {  }
+    }
+    return u;
   } catch (e) { return null; }
 }
 
@@ -1747,6 +1812,34 @@ async function handle(req, res) {
     const rg = RATE_GATE.check(req, pathname, clientIp(req));
     if (rg) return tooMany(res, rg);
   } catch (e) { console.error('[rate-gate]', e && e.message); }
+
+  // P2-1：匿名 GET/HEAD 页面缓存（无 Cookie、非后台/接口路径）
+  try {
+    if ((req.method === 'GET' || req.method === 'HEAD') && !String(req.headers.cookie || '').trim()
+      && require('./lib/page-cache').pathAllowed(pathname)) {
+      const PC = require('./lib/page-cache');
+      const k = PC.keyOf(req, pathname, url.search || '');
+      const hit = PC.get(k);
+      if (hit) {
+        const inm = String(req.headers['if-none-match'] || '');
+        res.setHeader('X-Page-Cache', 'HIT');
+        if (inm && inm.split(',').some(t => t.trim() === hit.headers.ETag)) {
+          res.writeHead(304, {
+            'ETag': hit.headers.ETag,
+            'Cache-Control': hit.headers['Cache-Control'],
+            'Content-Length': 0,
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': hit.headers['Referrer-Policy'],
+            ...SEC_HEADERS,
+          });
+          return res.end();
+        }
+        res.writeHead(hit.status, hit.headers);
+        return res.end(hit.body);
+      }
+      res._pcKey = k;
+    }
+  } catch (e) { console.error('[page-cache]', e && e.message); }
 
   
   
@@ -3773,14 +3866,44 @@ function renderRoute(route, lang, url, ctx) {
 }
 
 
+const ACCESS_LOG = String(process.env.ACCESS_LOG || '1') !== '0';
+const ACCESS_SKIP = /^\/(uploads|theme\.css|avatars|prod|favicon|robots|healthz|\.well-known)/;
+
 const server = http.createServer((req, res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD' && req.method !== 'POST') {
     return text(res, 'method not allowed', null, 405);
   }
-  
+  // S1-6：结构化访问日志（脱敏：不写 cookie/token/query 原值，IP 只写加盐短哈希）
+  req._rid = crypto.randomBytes(6).toString('hex');
+  req._t0 = process.hrtime.bigint();
+  try {
+    res.on('finish', () => {
+      if (!ACCESS_LOG) return;
+      try {
+        const u = String(req.url || '').split('?')[0];
+        if (ACCESS_SKIP.test(u)) return;
+        const ms = Number(process.hrtime.bigint() - req._t0) / 1e6;
+        const rec = {
+          ts: new Date().toISOString(), rid: req._rid, method: req.method, path: u,
+          status: res.statusCode, ms: Math.round(ms * 10) / 10, ip_hash: ipHash(req),
+        };
+        console.log('[access] ' + JSON.stringify(rec));
+      } catch (e) {  }
+    });
+  } catch (e) {  }
+
+  // P1-4：请求上下文（res 可供会话滑动续期写 Cookie）；任何写请求结束清页面缓存
+  try {
+    res.on('finish', () => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        try { require('./lib/page-cache').clear(); } catch (e) {  }
+      }
+    });
+  } catch (e) {  }
+  const REQ_CTX = require('./lib/req-ctx');
   Promise.resolve()
     .then(() => BH.resolveAsync(req))
-    .then(resolved => BH.runWith(resolved, () => handle(req, res)))
+    .then(resolved => BH.runWith(resolved, () => REQ_CTX.run({ req, res }, () => handle(req, res))))
     .catch(err => {
       console.error('[blogsrv]', req.method, req.url, err && err.message);
       if (!res.headersSent) text(res, 'server error', null, 500);
@@ -3792,6 +3915,29 @@ const server = http.createServer((req, res) => {
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 66000;
 server.requestTimeout = 120000;
+
+// S1-5：启动自检 fail-fast。生产环境（NODE_ENV=production）下基础密钥必须存在且 >=32 字符；
+// 非生产环境仅在"已设置但过短"时失败。逃生阀 LAOLV_ALLOW_INSECURE=1（会打醒目警告）。
+(function checkStartupSecrets() {
+  const prod = process.env.NODE_ENV === 'production';
+  const allow = String(process.env.LAOLV_ALLOW_INSECURE || '') === '1';
+  const bad = [];
+  for (const k of ['CHANNEL_ADMIN_KEY', 'BBS_ADMIN_KEY']) {
+    const raw = process.env[k];
+    const v = String(raw == null ? '' : raw).trim();
+    if (!v) { if (prod) bad.push(k + ' 未设置'); continue; }
+    if (v.length < 32) bad.push(k + ' 长度 ' + v.length + ' < 32');
+  }
+  if (prod && !String(process.env.SALT || '').trim()) {
+    console.warn('[startup] SALT 未设置：使用 data/.salt 持久化随机密钥（正常）');
+  }
+  if (!bad.length) return;
+  const msg = '[startup] 安全自检失败：' + bad.join('；');
+  if (allow) { console.error(msg + '（LAOLV_ALLOW_INSECURE=1，已放行）'); return; }
+  console.error(msg + '。请补齐后重启；临时放行请设 LAOLV_ALLOW_INSECURE=1');
+  try { D.close && D.close(); } catch (e) {  }
+  process.exit(1);
+})();
 
 // P0-3 / P0-4：启动时一次性库级升级（WAL + 索引 + words 回填）；幂等，只读目录下自动降级
 try {

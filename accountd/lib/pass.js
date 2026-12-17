@@ -5,16 +5,61 @@ const { execFileSync } = require('child_process');
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
+function fmtScrypt(salt, dk) {
+  return ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), dk.toString('base64')].join('$');
+}
+
+function scryptAsync(pw, salt, keylen, opts) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(pw), salt, keylen, opts, (err, dk) => (err ? reject(err) : resolve(dk)));
+  });
+}
+
 function hashPassword(pw) {
   const salt = crypto.randomBytes(16);
   const dk = crypto.scryptSync(String(pw), salt, SCRYPT.keylen, {
     N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p,
     maxmem: 128 * SCRYPT.N * SCRYPT.r * 2,
   });
-  return {
-    hash: ['scrypt', SCRYPT.N, SCRYPT.r, SCRYPT.p, salt.toString('base64'), dk.toString('base64')].join('$'),
-    algo: 'scrypt',
-  };
+  return { hash: fmtScrypt(salt, dk), algo: 'scrypt' };
+}
+
+// P1-1：异步哈希/校验（crypto.scrypt 在线程池里跑，不再卡住事件循环）
+async function hashPasswordAsync(pw) {
+  const salt = crypto.randomBytes(16);
+  const dk = await scryptAsync(pw, salt, SCRYPT.keylen, {
+    N: SCRYPT.N, r: SCRYPT.r, p: SCRYPT.p,
+    maxmem: 128 * SCRYPT.N * SCRYPT.r * 2,
+  });
+  return { hash: fmtScrypt(salt, dk), algo: 'scrypt' };
+}
+
+async function verifyScryptAsync(pw, stored) {
+  const parts = String(stored).split('$');
+  if (parts.length !== 6 || parts[0] !== 'scrypt') return false;
+  const [, N, r, p, saltB64, hashB64] = parts;
+  try {
+    const dk = await scryptAsync(pw, Buffer.from(saltB64, 'base64'),
+      Buffer.from(hashB64, 'base64').length,
+      { N: Number(N), r: Number(r), p: Number(p), maxmem: 128 * Number(N) * Number(r) * 2 });
+    return safeEqual(dk.toString('base64'), hashB64);
+  } catch (e) {
+    return false;
+  }
+}
+
+async function verifyPasswordAsync(pw, stored, algo) {
+  if (!stored) return { ok: false, needUpgrade: false, reason: 'no_hash' };
+  if (String(stored).startsWith('scrypt$')) {
+    return { ok: await verifyScryptAsync(pw, stored), needUpgrade: false };
+  }
+  if (/^\$2[aby]\$/.test(String(stored))) {
+    const r = verifyBcryptWithPhp(pw, stored);
+    if (r === 'ok') return { ok: true, needUpgrade: true };
+    if (r === 'bad') return { ok: false, needUpgrade: false };
+    return { ok: false, needUpgrade: false, reason: 'bcrypt_unavailable' };
+  }
+  return { ok: await verifyScryptAsync(pw, stored), needUpgrade: false };
 }
 
 function safeEqual(a, b) {
@@ -93,13 +138,18 @@ function verifyPassword(pw, stored, algo) {
   return { ok: verifyScrypt(pw, stored), needUpgrade: false };
 }
 
+const WEAK_PW = new Set(['12345678', '123456789', '1234567890', 'password', 'password1',
+  'qwertyui', 'qwerty123', '11111111', '00000000', '88888888', 'abc12345', 'iloveyou',
+  'admin123', 'letmein1', 'welcome1', 'passw0rd', 'woaini1314', 'a123456789', 'q12345678']);
+
 function checkStrength(pw) {
   const s = String(pw == null ? '' : pw);
   if (s.length < 8) return '密码至少 8 位';
   if (s.length > 128) return '密码太长了（最多 128 位）';
   if (/^[0-9]+$/.test(s)) return '不要用纯数字做密码';
   if (/^(.)\1+$/.test(s)) return '不要用重复字符做密码';
+  if (WEAK_PW.has(s.toLowerCase())) return '这个密码太常见了，换一个';
   return null;
 }
 
-module.exports = { hashPassword, verifyPassword, checkStrength, phpBin, PHP_AVAILABLE: () => !!phpBin() };
+module.exports = { hashPassword, verifyPassword, hashPasswordAsync, verifyPasswordAsync, checkStrength, phpBin, PHP_AVAILABLE: () => !!phpBin() };

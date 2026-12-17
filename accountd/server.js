@@ -20,7 +20,10 @@ const COOKIE_DOMAIN = process.env.COOKIE_DOMAIN == null ? '.laolv.org' : process
 const COOKIE_DOMAINS = String(process.env.COOKIE_DOMAINS || '')
   .split(',').map(s => s.trim()).filter(Boolean)
   .map(s => (s.startsWith('.') ? s : '.' + s));
-const SESSION_DAYS = Number(process.env.SESSION_DAYS || 30);
+// S0-3：会话 7 天有效，且超过 1 天没续就滑动续期（重发 Cookie）
+const SESSION_DAYS = Math.max(1, Math.min(90, Number(process.env.SESSION_DAYS || 7) || 7));
+const SESSION_SECONDS = SESSION_DAYS * 86400;
+const SLIDE_AFTER = 86400;
 const MAX_BODY = 64 * 1024;
 
 const db = openDb();
@@ -150,7 +153,7 @@ function sessionUser(req) {
   const token = parseCookies(req)[COOKIE_NAME];
   if (!token || token.length !== 64) return null;
   const t = now();
-  const s = db.prepare('SELECT user_id, last_seen FROM sessions WHERE token=? AND expires_at>?').get(token, t);
+  const s = db.prepare('SELECT user_id, last_seen, expires_at FROM sessions WHERE token=? AND expires_at>?').get(token, t);
   if (!s) return null;
   const u = db.prepare(`SELECT id,username,email,nickname,bio,avatar,website,social,
       role,status,approved,approved_at,audit_note,tier,site_name,site_url,apply_reason,
@@ -159,6 +162,18 @@ function sessionUser(req) {
   if (t - s.last_seen > 300) {
     db.prepare('UPDATE sessions SET last_seen=? WHERE token=?').run(t, token);
   }
+  // S0-3：滑动续期。剩余不足 (TTL - 1 天) 时把过期时间往后推并重发 Cookie；
+  // 只在响应头还没发出时写，避免影响已开始写的响应。
+  try {
+    if (s.expires_at - t < SESSION_SECONDS - SLIDE_AFTER) {
+      const ne = t + SESSION_SECONDS;
+      db.prepare('UPDATE sessions SET expires_at=? WHERE token=?').run(ne, token);
+      const rr = req && req._res;
+      if (rr && !rr.headersSent) {
+        rr.setHeader('Set-Cookie', cookieHeader(token, { maxAge: SESSION_SECONDS, secure: isHttps(req), domain: cookieDomainFor(req) }));
+      }
+    }
+  } catch (e) {  }
   return { token, ...u };
 }
 
@@ -308,7 +323,7 @@ route('POST', '/api/register', async (req, res) => {
     return json(res, 409, { ok: false, err: isName ? '这个账号已经被用了' : '这个邮箱已经注册过了' });
   }
 
-  const { hash, algo } = P.hashPassword(pw);
+  const { hash, algo } = await P.hashPasswordAsync(pw);
   const t = now();
   const isFirst = db.prepare('SELECT COUNT(*) c FROM users').get().c === 0;
   const info = db.prepare(`INSERT INTO users
@@ -326,7 +341,7 @@ route('POST', '/api/register', async (req, res) => {
   audit(uid, username, 'register', uid, isFirst ? '首个账号，自动超管' : '待审核');
 
   const token = createSession(uid, req);
-  res.setHeader('Set-Cookie', cookieHeader(token, { maxAge: SESSION_DAYS * 86400, secure: isHttps(req), domain: cookieDomainFor(req) }));
+  res.setHeader('Set-Cookie', cookieHeader(token, { maxAge: SESSION_SECONDS, secure: isHttps(req), domain: cookieDomainFor(req) }));
   const u = db.prepare('SELECT * FROM users WHERE id=?').get(uid);
   json(res, 200, {
     ok: true, user: selfUser(u),
@@ -352,25 +367,28 @@ route('POST', '/api/login', async (req, res) => {
     .get(login, '', login);
 
   if (!u) {
-    P.hashPassword(pw + '|dummy');
+    await P.hashPasswordAsync(pw + '|dummy'); // 防时序探测：不存在也照样算一次哈希
     noteFail(key);
+    audit(0, login, 'login_fail', 0, 'no_user ip=' + ipHash(clientIp(req)));
     return json(res, 401, { ok: false, err: '账号或密码不对' });
   }
   if (u.status !== 'active') return json(res, 403, { ok: false, err: '账号已停用，请联系管理员' });
 
-  const v = P.verifyPassword(pw, u.pw_hash, u.pw_algo);
+  const v = await P.verifyPasswordAsync(pw, u.pw_hash, u.pw_algo);
   if (!v.ok) {
     noteFail(key);
+    audit(u.id, u.username, 'login_fail', u.id, 'bad_password ip=' + ipHash(clientIp(req)));
     if (v.reason === 'bcrypt_unavailable') {
       return json(res, 500, { ok: false, err: '这台服务器缺少密码校验组件，请联系管理员重置密码' });
     }
     return json(res, 401, { ok: false, err: '账号或密码不对' });
   }
   clearFail(key);
+  killUserSessions(u.id, parseCookies(req)[COOKIE_NAME]); // 轮换：登录成功换新 token
 
   const t = now();
   if (v.needUpgrade) {
-    const nh = P.hashPassword(pw);
+    const nh = await P.hashPasswordAsync(pw);
     db.prepare('UPDATE users SET pw_hash=?, pw_algo=?, updated_at=? WHERE id=?')
       .run(nh.hash, nh.algo, t, u.id);
     audit(u.id, u.username, 'hash_upgrade', u.id, 'bcrypt → scrypt');
@@ -379,7 +397,8 @@ route('POST', '/api/login', async (req, res) => {
     .run(t, clientIp(req), t, u.id);
 
   const token = createSession(u.id, req);
-  res.setHeader('Set-Cookie', cookieHeader(token, { maxAge: SESSION_DAYS * 86400, secure: isHttps(req), domain: cookieDomainFor(req) }));
+  audit(u.id, u.username, 'login_ok', u.id, 'ip=' + ipHash(clientIp(req)));
+  res.setHeader('Set-Cookie', cookieHeader(token, { maxAge: SESSION_SECONDS, secure: isHttps(req), domain: cookieDomainFor(req) }));
   const fresh = db.prepare('SELECT * FROM users WHERE id=?').get(u.id);
   
   json(res, 200, { ok: true, mustChangePw: !!fresh.must_change_pw, user: selfUser(fresh) });
@@ -447,7 +466,7 @@ route('POST', '/api/device/register/options', async (req, res) => {
   if (!b) return json(res, 400, { ok: false, err: '请求格式不对' });
 
   const row = db.prepare('SELECT pw_hash, pw_algo FROM users WHERE id=?').get(me.id);
-  if (!row || !P.verifyPassword(String(b.password || ''), row.pw_hash, row.pw_algo).ok) {
+  if (!row || !(await P.verifyPasswordAsync(String(b.password || ''), row.pw_hash, row.pw_algo)).ok) {
     return json(res, 400, { ok: false, err: '密码不对，无法登记设备' });
   }
 
@@ -554,13 +573,13 @@ route('POST', '/api/password', async (req, res) => {
   const row = db.prepare('SELECT pw_hash, pw_algo FROM users WHERE id=?').get(me.id);
   if (!row) return json(res, 404, { ok: false, err: '账号不存在' });
 
-  if (!P.verifyPassword(oldPw, row.pw_hash, row.pw_algo).ok) {
+  if (!(await P.verifyPasswordAsync(oldPw, row.pw_hash, row.pw_algo)).ok) {
     return json(res, 400, { ok: false, err: '当前密码不对' });
   }
   const weak = P.checkStrength(newPw);
   if (weak) return json(res, 400, { ok: false, err: weak });
 
-  const { hash, algo } = P.hashPassword(newPw);
+  const { hash, algo } = await P.hashPasswordAsync(newPw);
   const t = now();
   db.prepare('UPDATE users SET pw_hash=?, pw_algo=?, updated_at=?, must_change_pw=0 WHERE id=?').run(hash, algo, t, me.id);
   killUserSessions(me.id, me.token);
@@ -794,7 +813,7 @@ route('POST', '/api/admin/users', async (req, res) => {
     .get(username, '', email || '\u0000');
   if (dup) return json(res, 409, { ok: false, err: '账号或邮箱已被占用' });
 
-  const { hash, algo } = P.hashPassword(pw);
+  const { hash, algo } = await P.hashPasswordAsync(pw);
   const t = now();
   
   const mustChange = autoPw ? 1 : 0;
@@ -864,7 +883,7 @@ route('PATCH', '/api/admin/users/:id', async (req, res, params) => {
     newPw = String(b.pw);
     const weak = P.checkStrength(newPw);
     if (weak) return json(res, 400, { ok: false, err: weak });
-    const h = P.hashPassword(newPw);
+    const h = await P.hashPasswordAsync(newPw);
     sets.push('pw_hash=?', 'pw_algo=?'); args.push(h.hash, h.algo);
     changes.push('重置密码');
   }
@@ -914,6 +933,7 @@ route('GET', '/api/admin/stats', (req, res) => {
 
 
 const server = http.createServer(async (req, res) => {
+  req._res = res; // 会话滑动续期需要写 Set-Cookie
   let pathname = '/';
   try {
     const u = new URL(req.url, 'http://' + (req.headers.host || 'x'));

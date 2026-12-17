@@ -172,9 +172,9 @@ ${cross}
     <label for="ucOld">${esc(t(lang, 'uc.old_pw'))}</label>
     <input id="ucOld" name="old" type="password" required autocomplete="current-password">
     <label for="ucNew">${esc(t(lang, 'uc.new_pw'))}</label>
-    <input id="ucNew" name="pw" type="password" required minlength="6" autocomplete="new-password">
+    <input id="ucNew" name="pw" type="password" required minlength="8" autocomplete="new-password">
     <label for="ucNew2">${esc(t(lang, 'uc.confirm_pw'))}</label>
-    <input id="ucNew2" name="pw2" type="password" required minlength="6" autocomplete="new-password">
+    <input id="ucNew2" name="pw2" type="password" required minlength="8" autocomplete="new-password">
     <div class="uc-act"><button class="uc-btn" type="submit">${esc(t(lang, 'uc.update_pw'))}</button></div>
   </form>
 </section>`;
