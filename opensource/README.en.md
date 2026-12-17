@@ -1,4 +1,4 @@
-# laolv CMS · 1.1.0
+# laolv CMS · 1.2.0
 
 [Chinese](README.md) · **English** · [English docs](docs-en/index.html)
 
@@ -22,7 +22,7 @@ Install the one you need. Add another later with one click in the admin panel �
 ## Install one channel
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init          # writes .env from the template: random keys + install dir, mode 600
 docker compose up -d
 ```
@@ -95,7 +95,7 @@ docker compose up -d --build
 ## Layout
 
 ```
-laolv-blog-1.1.0/
+laolv-blog-1.2.0/
 ├── compose.yml           # services for this channel
 ├── compose.install.yml   # installer for one-click channel installs (off by default)
 ├── compose.tools.yml     # runs laolvctl in the image when the host has no Node

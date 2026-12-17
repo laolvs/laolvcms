@@ -2,7 +2,7 @@ name: laolv-tools
 
 services:
   tools:
-    image: laolv-app:${LAOLV_TAG:-1.1.0}
+    image: laolv-app:${LAOLV_TAG:-1.2.0}
     build:
       context: .
       dockerfile: Dockerfile

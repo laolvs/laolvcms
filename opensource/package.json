@@ -1,6 +1,6 @@
 {
   "name": "laolv-cms",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "laolv CMS 源码树：一套内核 + 四个可单独安装的频道，pack/ 生成 dist/ 发行包",
   "license": "MIT",

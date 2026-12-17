@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { spawn } = require('child_process');
 const { URL } = require('url');
 
-const VERSION = process.env.LAOLV_VERSION || '1.1.0';
+const VERSION = process.env.LAOLV_VERSION || '1.2.0';
 const HOME = path.resolve(process.env.LAOLV_HOME || '/home');
 const KEY = String(process.env.CHANNEL_ADMIN_KEY || '');
 const BASE = String(process.env.CHANNELS_BASE || '');

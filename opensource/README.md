@@ -1,4 +1,4 @@
-# laolv CMS · 1.1.0
+# laolv CMS · 1.2.0
 
 **中文** · [English](README.en.md) · [英文文档站](docs-en/index.html)
 
@@ -22,7 +22,7 @@
 ## 装一个频道
 
 ```bash
-tar xzf laolv-blog-1.1.0.tgz && cd laolv-blog-1.1.0
+tar xzf laolv-blog-1.2.0.tgz && cd laolv-blog-1.2.0
 ./laolvctl init          # 从 .env.example 生成 .env，三个密钥随机，权限 600
 docker compose up -d
 ```
@@ -137,7 +137,7 @@ npm run drift -- --prod ./prod --verbose
 ## 目录
 
 ```
-laolv-blog-1.1.0/
+laolv-blog-1.2.0/
 ├── compose.yml           # 这个频道的服务
 ├── compose.install.yml   # 一键安装用的安装器（默认不启动）
 ├── compose.tools.yml     # 本机没有 node 时，用镜像跑 laolvctl

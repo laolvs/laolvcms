@@ -8,6 +8,65 @@
 
 ---
 
+## 1.2.0 — 内核提速与安全加固（2026-12-17）
+
+**装的人能感觉到的事**：页面更快、登录不再卡住整站、默认更安全。
+
+这一版不动数据结构、不加新功能，全部是内核层的速度与安全改造（方案见仓库
+`laolvcms内核优化升级方案.md`，P0/P1/P2 已全部落地并在线上验证）。
+
+**速度**
+
+- 列表页查询瘦身：统计字数改存 `words` 列，列表不再对每篇全文做正则清洗；
+  数据库启动时幂等进入 WAL 并补两个索引（实测 1333 行约 0.4 秒，只做一次）。
+- 匿名页面缓存（LRU 500 条 / 60 秒）：只缓存无 Cookie 的 GET/HEAD 静态渲染页，
+  响应头带 `X-Page-Cache: HIT`；任何写请求或后台改内容立即失效，登录/后台/接口路径不缓存。
+- HTTP 条件请求：动态 HTML 与静态资源都发 `ETag`，带 `If-None-Match` 且内容未变返回 `304`。
+  静态资源 `Cache-Control` 长期缓存。
+- 写入连接统一 PRAGMA（`synchronous=NORMAL`、`temp_store`、`cache_size`），
+  会话/限流等热路径查询全部走预编译语句缓存。
+- 登录、改密、重置密码的 scrypt 计算改为异步（工作线程池），**不再阻塞事件循环**：
+  压测下 20 并发登录期间首页最大延迟 ~30ms。
+
+**安全**
+
+- 启动自检：生产环境未设置 `CHANNEL_ADMIN_KEY` 或长度 < 32 拒绝启动；
+  `BBS_ADMIN_KEY` 已设置但 < 32 同样拒绝（未设置不拦，发行包单频道可正常起）。
+  临时放行设 `LAOLV_ALLOW_INSECURE=1`（只建议排障用）。
+- 不再使用硬编码的默认 SALT：首次启动在 `data/.salt` 生成随机密钥（权限 600）并持久化。
+- 出站请求收口 `lib/safe-fetch.js`：只允许 http/https，DNS 解析后拒绝回环/私网/链路本地，
+  逐跳复检、直连已校验 IP、超时与响应体积封顶 —— 代理取图不再能被用来探测内网。
+- 统一限流 `lib/rate-gate.js`：搜索、评论、投票、订阅、上传、登录、接口分别限速，
+  超限返回 `429` + `Retry-After`。来源 IP 只信本机/内网反代传进来的 `X-Real-IP`。
+- 同源/Host 白名单 `lib/origin-check.js`：伪造 Host 直接 `421`。
+- 上传目录里的危险类型（svg/svgz/html/xhtml/xml/mhtml/shtml）强制
+  `Content-Disposition: attachment` + `octet-stream` + `CSP sandbox`，全站 `nosniff`。
+- 安全响应头补 `Cross-Origin-Opener-Policy`、`Cross-Origin-Resource-Policy`、
+  `Content-Security-Policy-Report-Only`（只报告不拦，避免误伤现有站点）。
+- 会话策略：登录会话 7 天有效，活跃即自动续期（滑动窗口）；登录成功轮换 token 并作废旧 token；
+  账号中心登录成功/失败写入审计日志。
+- 账号中心密码策略加弱密码表（`12345678`、`password`、`qwerty123`、`woaini1314` 等 19 个直接拒绝）。
+- 结构化访问日志：`[access] {ts,rid,method,path,status,ms,ip_hash}`，不记 cookie/token/query；
+  `ACCESS_LOG=0` 可关闭。
+- 请求封装 `AsyncLocalStorage` 请求上下文、SQL 静态检查工具 `tools/check-sql.js`
+  （102 处插值全部白名单，0 处未放行）。
+
+**账号中心（accountd）修正**
+
+- 修复登录轮换时把同一用户其它设备的会话一起踢掉的问题（现在只作废请求自带的旧 token）。
+- 修复 `publicUser` 重复定义导致响应丢字段的问题（`approved/avatar/bio/website/social/createdAt` 恢复返回）。
+
+**升级**：无数据结构变化，覆盖文件重启即可；首次启动会自动做一次 WAL + 索引 + `words` 回填
+（约 0.4 秒，可重复执行）。若此前在 `.env` 里没设 `CHANNEL_ADMIN_KEY`，升级前请补上
+（至少 32 位），或临时加 `LAOLV_ALLOW_INSECURE=1`。
+镜像基础镜像固定为 `node:22.23.5-bookworm-slim`（与线上验证版本一致）。
+
+**测过的数**（同机对照，c=20 并发 8 秒）：旧版 65.5 RPS / P95 414ms →
+新版开页面缓存 3318~3350 RPS / P95 9~10.8ms；安全闸门 12/12，行为断言 8/8，
+12 个路由输出与旧版逐字节一致（仅资源版本号不同）。
+
+---
+
 ## 1.1.0 第四次重发：每个博客用自己的配色（2026-12-13）
 
 **装的人能感觉到的事**：同一套博客程序里，不同博客可以是不同颜色。

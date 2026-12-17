@@ -61,7 +61,7 @@
   <p>A database that does not exist is <b>skipped, not failed</b>, so a single-channel
   install backs up cleanly and cron does not go red every night.</p>
 
-  <pre><code>20 4 * * * cd /opt/laolv-blog-1.1.0 &amp;&amp; ./laolvctl backup --all --keep 14 &gt;&gt; /var/log/laolv-backup.log 2&gt;&amp;1</code></pre>
+  <pre><code>20 4 * * * cd /opt/laolv-blog-1.2.0 &amp;&amp; ./laolvctl backup --all --keep 14 &gt;&gt; /var/log/laolv-backup.log 2&gt;&amp;1</code></pre>
 
   <h3>Channels added later are included automatically</h3>
   <p><code>backup --all</code> walks the layout rather than a hardcoded list: the core
