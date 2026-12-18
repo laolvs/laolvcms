@@ -1444,6 +1444,7 @@ function bots(db, site, w, q) {
     [__('搜索引擎蜘蛛'), fmt(b.counts['搜索引擎蜘蛛']), __('Googlebot / 百度等')],
     [__('其他爬虫'), fmt(b.counts['其他爬虫']), ''],
     [__('伪造蜘蛛'), fmt(b.counts['伪造蜘蛛']), __('冒名顶替，已单独归类')],
+    [__('伪装流量'), fmt(b.counts['伪装流量']), __('不报 UA 的渲染抓取 / AI 拉取，已从真人口径剔除')],
   ]) + '<div style="height:14px"></div>' + W.filters(q || {}, { metric: false }) +
     (() => {
       const T2 = require('../lib/time');
@@ -1455,7 +1456,7 @@ function bots(db, site, w, q) {
         const m = new Map();
         for (const r of db.prepare(`SELECT ${exp} k, COUNT(*) n FROM ${sub} v
             WHERE v.site_id=? AND v.ts>=? AND v.ts<? AND v.event='pv'
-              AND v.src_category IN ('bot','bot_ai','bot_search') GROUP BY 1 ORDER BY 1`)
+              AND v.src_category IN ('bot','bot_ai','bot_search','bot_masked') GROUP BY 1 ORDER BY 1`)
           .all(site.id, w.from, w.to)) m.set(r.k, r.n);
         labels = [...m.keys()].map(k => String(k).slice(5));
         hits = [...m.values()];

@@ -1,5 +1,25 @@
 'use strict';
-
+/**
+ * 把历史上漏判的机器流量摘出去（爬虫 / AI / 自动化浏览器）
+ *
+ *   node tools/purge-bots.js               演练：只报告会动多少
+ *   node tools/purge-bots.js --apply       执行（先备份）
+ *   node tools/purge-bots.js --site=xxx    只处理一个站点
+ *
+ * 背景（2026-11-25 老吕）：
+ *   「liulanqi.com 几万人访问，不大可能，AI 访问没有隔离出去。」
+ *   查下来 11-24 一天 30118 会话，其中 57136 条 PV 的 UA 是 HeadlessChrome/156，
+ *   单 IP 203.175.14.x 就占 28853 次，凌晨 3–6 点集中跑 —— 全是机器。
+ *   当时的名单没有 "Headless"，所以一条都没被识别，全算成了真人。
+ *
+ * 这个脚本做三件事，顺序不能换：
+ *   ① 从明细表认出哪些 session 是机器（UA 命中 lib/sources.json 的名单）
+ *   ② 把这些 session 的 pv 从 agg_day / agg_hour 的 pv 挪到 pv_bot
+ *   ③ 删掉这些 session 行（明细保留，蜘蛛下钻还要用）
+ *
+ * 为什么必须挪聚合再删会话：报表的 UV / 会话数读 sessions，PV 读 agg_day。
+ * 只删会话不改聚合，PV 还是虚高；只改聚合不删会话，UV 还是虚高。
+ */
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
@@ -14,13 +34,13 @@ const DB = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'stats.db')
 const db = new DatabaseSync(DB);
 db.exec('PRAGMA busy_timeout=30000');
 
-
+/** 把所有名单摊平成 [关键字, 类别, 名字]，按 类别优先级 排好 */
 function rules() {
   const out = [];
   for (const b of S.aiBots) for (const ua of b.ua) out.push({ kw: ua, cat: 'bot_ai', name: b.name });
   for (const b of S.searchBots || []) for (const ua of b.ua) out.push({ kw: ua, cat: 'bot_search', name: b.name });
   for (const b of S.otherBots) for (const ua of b.ua) out.push({ kw: ua, cat: 'bot', name: b.name });
-  
+  // 长的关键字优先匹配（"HeadlessChrome" 应该赢过 "Headless"）
   return out.sort((a, b) => b.kw.length - a.kw.length);
 }
 
@@ -33,7 +53,7 @@ function hit(ua) {
   return null;
 }
 
-
+/** 明细分表 */
 function visitTables() {
   return db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'visits_%'").all().map(r => r.name);
 }
@@ -45,9 +65,9 @@ if (!tables.length) {
 }
 console.log('明细表:', tables.join(', '));
 
-
-const sessBot = new Map();     
-const byName = new Map();      
+// ── ① 找出机器会话 ──
+const sessBot = new Map();     // session_id -> { site, name, cat, ua }
+const byName = new Map();      // name -> count
 let scanned = 0;
 
 for (const t of tables) {
@@ -78,7 +98,7 @@ if (!sessBot.size) {
   process.exit(0);
 }
 
-
+// ── ② 这些会话在 sessions 里的实际行数（有些 session_id 可能没有对应会话）──
 const ids = [...sessBot.keys()];
 const existing = [];
 for (let i = 0; i < ids.length; i += 500) {
@@ -88,7 +108,7 @@ for (let i = 0; i < ids.length; i += 500) {
 }
 console.log(`其中在 sessions 表里的：${existing.length} 个（其余是爬虫的 pv 本来就没建会话）`);
 
-
+// 按站点统计影响
 const perSite = new Map();
 for (const s of existing) {
   const o = perSite.get(s.site_id) || { n: 0, pv: 0 };
@@ -106,13 +126,16 @@ if (!APPLY) {
   process.exit(0);
 }
 
-
+// ── 备份 ──
 const bkDir = path.join(path.dirname(DB), 'backup-' + new Date().toISOString().slice(0, 10));
 fs.mkdirSync(bkDir, { recursive: true });
 const bk = path.join(bkDir, 'stats-before-purge-' + Date.now() + '.db');
 db.exec(`VACUUM INTO '${bk.replace(/'/g, "''")}'`);
 console.log('\n备份 → ' + bk);
 
+// ── ② 修聚合：把 bot 的 pv 从 pv 挪到 pv_bot ──
+/* 按维度重算。用明细表的真实数据，不做"整体扣减"那种估算 ——
+   估算法在多个维度上会算出不一致的数（首页 PV 和来源合计对不上）。 */
 const DIMS = ['category', 'src', 'path', 'host', 'device', 'os', 'browser', 'sr', 'lang', 'country', 'region', 'city', 'isp', 'utm', 'bot'];
 
 console.log('\n重算聚合…');
@@ -124,6 +147,7 @@ for (const siteId of sites) {
   if (!site) continue;
   const tz = site.tz_offset | 0;
 
+  // 该站所有机器会话的 id
   const mine = new Set([...sessBot.entries()].filter(([, v]) => v.site === siteId).map(([k]) => k));
   if (!mine.size) continue;
 
@@ -151,6 +175,7 @@ for (const siteId of sites) {
       push('host', r.host);
       push('device', 'bot');
       push('bot', b.name);
+      // 其余维度对机器流量没意义，跳过（它们的 pv 会略高，但这些图看的是"真人偏好"）
     }
   }
 
@@ -176,6 +201,7 @@ for (const siteId of sites) {
   }
 }
 
+// ── ③ 删掉机器会话（明细保留）──
 let del = 0;
 db.exec('BEGIN');
 try {

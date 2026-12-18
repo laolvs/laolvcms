@@ -202,5 +202,44 @@ const cat = (ref, extra) => A.classify({ ref, ua: 'Mozilla/5.0 (Windows NT 10.0)
   ok('伪造蜘蛛：纯 UA / 短 UA 判伪，真蜘蛛与自报家门的工具零误伤');
 }
 
+{
+  // ★ 2026-12-18：大小写不敏感 + 新名单 + noFake
+  const cases = [
+    ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36 meta-externalagent/1.1', 'bot_ai', 'Meta-ExternalAgent'],
+    ['Mozilla/5.0 (compatible; meta-webindexer/1.0; +https://developers.facebook.com/docs/sharing/webmasters/)', 'bot_ai', 'Meta-ExternalAgent'],
+    ['Lightpanda/1.0', 'bot_ai', 'Lightpanda'],
+    ['CorepinCrawl/1.0', 'bot_ai', 'CorepinBot'],
+    ['ShapBot/0.1.0', 'bot_ai', 'ShapBot'],
+    ['Mozilla/5.0 (compatible; HubSpot Crawler/1.0)', 'bot', 'generic-bot'],
+    ['HanaleiBot runid=abc', 'bot', 'HanaleiBot'],
+  ];
+  for (const [ua, c, n] of cases) {
+    const r = A.classify({ ref: '', ua, siteDomain: '51puer.com' });
+    assert.strictEqual(r.category, c, `${ua} 应归 ${c}，实际 ${r.category}`);
+    assert.strictEqual(r.name, n, `${ua} 名字不对：${r.name}`);
+  }
+  // 小写 UA 不该被当成「伪造蜘蛛」（它带着完整 Mozilla 前缀）
+  const m = A.classify({ ref: '', ua: cases[0][0], siteDomain: '51puer.com' });
+  assert.strictEqual(m.category, 'bot_ai', 'meta-externalagent 是自报家门的 AI 爬虫，不该落 bot_fake');
+  // 自报家门的短 UA 走 noFake：Lightpanda/CorepinCrawl 不被当成伪造
+  assert.strictEqual(A.isFakeBot('Lightpanda/1.0', 'Lightpanda'), true, 'isFakeBot 本身仍把短 UA 判伪');
+  assert.strictEqual(A.classify({ ref: '', ua: 'Lightpanda/1.0', siteDomain: 'x.com' }).category, 'bot_ai', 'noFake 条目跳过伪造判定');
+
+  // Electron 桌面客户端不是爬虫（@deepseek-ai/dsh-desktop 会撞 DeepSeek 关键字）
+  const desk = A.classify({
+    ref: '', siteDomain: '51puer.com',
+    ua: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) @deepseek-ai/dsh-desktop/0.2.2-rc.3 Chrome/152.0.7977.130 Electron/44.7.0 Safari/537.36',
+  });
+  assert.strictEqual(desk.category, 'direct', `Electron 桌面客户端应归 direct，实际 ${desk.category}/${desk.name}`);
+  // 豆包 App 内置浏览器是真人在 AI App 里打开网页（AI 引荐），不是 Doubao-Bot 爬虫
+  const doubao = A.classify({
+    ref: '', siteDomain: 'liulanqi.com',
+    ua: 'Mozilla/5.0 (Linux; Android 13; TALIH-PD3P Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/146.0.7680.178 Mobile Safari/537.36;AppTheme/light;doubao;AppName/doubao IsPreInstallApp/0 aid/482431 argus_biz/anniex BytedanceWebview/d8a21c6',
+  });
+  assert.strictEqual(doubao.category, 'ai', `豆包 App WebView 应归 ai，实际 ${doubao.category}/${doubao.name}`);
+  assert.strictEqual(doubao.name, 'doubao');
+  ok('大小写不敏感 + 新名单：meta-externalagent / Lightpanda / CorepinCrawl / ShapBot 归 AI 爬虫，HubSpot Crawler 归通用爬虫，Electron 客户端不误判');
+}
+
 console.log(OUT.join('\n'));
 console.log(`\n全部通过: ${OUT.length} 组来源判定断言`);

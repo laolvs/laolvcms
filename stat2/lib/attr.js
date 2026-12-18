@@ -87,27 +87,52 @@ function isFakeBot(ua, engineName) {
   return false;
 }
 
+function uaListsHit(list, uaLow) {
+  for (const k of list || []) {
+    if (uaLow.includes(String(k).toLowerCase())) return true;
+  }
+  return false;
+}
+
+// 国产 AI 助手 App 的内置浏览器（豆包 / 元宝 / Kimi / 通义…）：
+// UA 里带 `AppName/doubao` 或 `;doubao;` —— 这是**真人在 AI App 里打开网页**（AI 引荐流量），
+// 不是爬虫。此前 `Doubao` 关键字大小写敏感，`AppName/doubao` 侥幸没被撞上；
+// 改成大小写不敏感后会误归 bot_ai/Doubao-Bot，所以在这里先认出来，直接归 ai。
+const AI_APP_UA = /(?:\bAppName\/|;)(doubao|kimi|qwen|yuanbao|deepseek|wenxin|yiyan)(?:[;\s/]|$)/i;
+const AI_APP_NAME = { doubao: 'doubao', kimi: 'kimi', qwen: 'qwen', yuanbao: 'yuanbao', deepseek: 'deepseek', wenxin: 'wenxin', yiyan: 'wenxin' };
+
 function classify({ ref, ua, siteDomain, utmSource, utmMedium }) {
   const uaStr = ua || '';
+  const uaLow = uaStr.toLowerCase();
 
-  
-  for (const b of S.aiBots) {
-    if (b.ua.some(k => uaStr.includes(k))) {
-      return isFakeBot(uaStr, b.name)
+  const aiApp = AI_APP_UA.exec(uaStr);
+  if (aiApp) return { category: 'ai', name: AI_APP_NAME[aiApp[1].toLowerCase()] || aiApp[1].toLowerCase(), term: '' };
+
+  // ★ UA 关键字一律大小写不敏感（2026-12-18）：
+  //   sources.json 里写的是 Meta-ExternalAgent，线上真实 UA 是
+  //   `...(compatible; meta-externalagent/1.1)`，全小写 —— 旧的 includes 大小写敏感，
+  //   240 条 51puer 抓取全落进 direct。搜索引擎/工具类同理，不能要求对方按我们的写法大小写。
+  // ★ 但 Electron 桌面 App 外壳不是爬虫（2026-12-18）：
+  //   大小写不敏感之后 `@deepseek-ai/dsh-desktop/0.2.2 ... Electron/44.7.0` 会撞上
+  //   aiBots 的 `DeepSeek` 关键字；WorkBuddy/Qoder/MiCo 这些桌面客户端同理。
+  //   对方是人用客户端在看网页 —— 名单匹配一律跳过，让它们按 direct/来路正常归类。
+  const appShell = /Electron\/|AppName\/|aweme_[A-Za-z0-9_]+ |JsSdk\/|MicroMessenger/i.test(uaStr);
+  for (const b of appShell ? [] : S.aiBots) {
+    if (uaListsHit(b.ua, uaLow)) {
+      return (!b.noFake && isFakeBot(uaStr, b.name))
         ? { category: 'bot_fake', name: b.name, term: '', kind: b.kind || 'training' }
         : { category: 'bot_ai', name: b.name, term: '', kind: b.kind || 'training' };
     }
   }
-  for (const b of S.searchBots || []) {
-    if (b.ua.some(k => uaStr.includes(k))) {
-      return isFakeBot(uaStr, b.name)
+  for (const b of appShell ? [] : S.searchBots || []) {
+    if (uaListsHit(b.ua, uaLow)) {
+      return (!b.noFake && isFakeBot(uaStr, b.name))
         ? { category: 'bot_fake', name: b.name, term: '', kind: 'search' }
         : { category: 'bot_search', name: b.name, term: '', kind: 'search' };
     }
   }
-  
   for (const b of S.otherBots) {
-    if (b.ua.some(k => uaStr.includes(k))) return { category: 'bot', name: b.name, term: '', kind: 'other' };
+    if (uaListsHit(b.ua, uaLow)) return { category: 'bot', name: b.name, term: '', kind: 'other' };
   }
 
   const u = ref ? urlOf(ref) : null;

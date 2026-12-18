@@ -1,6 +1,31 @@
 'use strict';
 
-
+/*
+ * 把「伪装真人流量」标成 bot_masked，并从会话表里清掉它们的假会话。
+ *
+ * 用法：
+ *   node tools/mark-masked.js                    演练：只报命中了什么
+ *   node tools/mark-masked.js --apply            真写（改明细 + 删假会话 + 重算当天汇总）
+ *   node tools/mark-masked.js --site=cd4df9c5    只处理一个站
+ *   node tools/mark-masked.js --since=2026-11-01 只看这天以后的明细
+ *   node tools/mark-masked.js --unmark           把 bot_masked 撤回 direct（后悔药）
+ *   node tools/mark-masked.js --full-backup      改库前额外做一次全库 VACUUM（默认只做行级备份）
+ *   node tools/mark-masked.js --rollback=data/rollback/mask-xxx.json   按行级备份还原
+ *
+ * 备份策略（2026-12-03）：
+ *   默认**只导出被改动的那几百行**（JSON，几十 KB），不做全库 VACUUM。
+ *   原因：脚本要挂每日定时跑，493MB 的全库快照一天一份，几天就把磁盘吃完了 ——
+ *   而且它保护的只是几百行。行级备份能精确回滚，成本几乎为零。
+ *   真要动大范围时再加 --full-backup。
+ *
+ * 为什么要有「删会话」这一步：
+ *   ingest 里对 isBot 的 PV 根本不建会话（`if (!v.isBot) touchSession`），
+ *   所以 sessions 表天然只有真人。这批刷量是**采集时被误判成 direct** 才漏进去的，
+ *   留着它们，UV / 会话数 / 跳出率 / 停留时长全被污染 ——
+ *   而 UV 的唯一来源就是 sessions，不删就永远修不掉。
+ *
+ * 判据在 lib/mask.js，本文件只负责「按判据改库」。
+ */
 
 const fs = require('fs');
 const path = require('path');
@@ -19,6 +44,8 @@ const rollbackFile = (args.find(a => a.startsWith('--rollback=')) || '').split('
 
 const DB = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'stats.db');
 const db = dbm.openDb(DB);
+// ★ 采集服务在写库：写前等锁（否则并发一撞就是 database is locked）
+try { db.exec('PRAGMA busy_timeout = 30000'); } catch (e) { }
 
 const sites = new Map(db.prepare('SELECT id, name, domain, tz_offset FROM sites').all().map(s => [s.id, s]));
 const tzOf = id => (((sites.get(id) || {}).tz_offset) | 0) || 0;
@@ -31,7 +58,7 @@ if (sinceRaw) {
   since = d;
 }
 
-
+/* 改动条件：把 `--site` / `--since` 拼成统一的 where 片段与参数 */
 function conds() {
   const sql = [];
   const a = [];
@@ -40,7 +67,7 @@ function conds() {
   return { sql, args: a };
 }
 
-
+/* 一个 IN 子句最多塞多少参数（SQLITE_MAX_VARIABLE_NUMBER 默认 999，留余量） */
 const CHUNK = 400;
 const chunks = (arr, n) => {
   const out = [];
@@ -76,7 +103,7 @@ if (UNMARK) {
   process.exit(0);
 }
 
-
+// ── 0. 行级回滚（--rollback=<file>）
 if (rollbackFile) {
   if (!fs.existsSync(rollbackFile)) { console.error('找不到备份文件：' + rollbackFile); process.exit(2); }
   const rb = JSON.parse(fs.readFileSync(rollbackFile, 'utf8'));
@@ -116,12 +143,14 @@ if (rollbackFile) {
   process.exit(0);
 }
 
-
+// ── 1. 判定
 const res = mask.scan(db, { site: only, since, tables });
 
 console.log(`\n扫描 ${res.stats.scanned} 行（tz 为空）· 指纹组 ${res.stats.groups} 个`);
+console.log(`渲染抓取（伪装普通浏览器）：扫描 ${res.renderStats.scanned} 行 · UA 簇 ${res.renderStats.groups} 个`
+  + ` → 命中 ${res.renderGroups.length} 组 / ${res.renderStats.approvedVids} vid`);
 if (res.groups.length) {
-  console.log('\n命中组：');
+  console.log('\n命中组（指纹簇）：');
   for (const g of res.groups) {
     console.log(`  [${nameOf(g.site)}] lang=${g.lang || '-'} sr=${g.sr || '-'} tz=(空)`
       + ` → uv ${g.uv} / UA ${g.uas}（=${(g.uv / g.uas).toFixed(1)}×）· ${g.rows} 条`
@@ -129,7 +158,15 @@ if (res.groups.length) {
     console.log(`     UA 样本: ${g.sampleUa.map(u => u.slice(0, 68)).join(' | ')}`);
   }
 } else {
-  console.log('没有命中组。');
+  console.log('没有命中指纹簇组。');
+}
+if (res.renderGroups.length) {
+  console.log('\n命中组（渲染抓取：一页一身份 / 零交互）：');
+  for (const g of res.renderGroups) {
+    console.log(`  [${nameOf(g.site)}] ${String(g.ua).slice(0, 72)}`
+      + ` → pv ${g.pv} · uv ${g.uv}（唯一 ${(g.uniq * 100).toFixed(1)}%）· click ${g.clicks} / ev ${g.evs} / leave ${g.leaves}`
+      + ` · 跨度 ${g.spanH}h · ${g.rule} · 主路径 ${g.topPathShare >= 0 ? (g.topPathShare * 100).toFixed(0) : '-'}% ${g.topPathName}`);
+  }
 }
 
 if (VERBOSE && res.skipped.length) {
@@ -146,7 +183,7 @@ console.log(`\n命中 vid ${totalVids} 个`);
 
 if (!totalVids) { console.log('没有要写的，结束。'); process.exit(0); }
 
-
+// ── 2. 演练：只统计会改多少
 if (!APPLY) {
   let n = 0;
   for (const t of tables) {
@@ -162,8 +199,10 @@ if (!APPLY) {
   process.exit(0);
 }
 
-
-
+// ── 3. 备份（后悔药）
+/* 默认行级备份：只导出被改动的那几百行，几十 KB。
+ * 全库 VACUUM 一份 493MB —— 这个脚本要挂每日定时，一天一份几天就把盘吃满，
+ * 而它保护的只是几百行。需要时再加 --full-backup。 */
 if (FULL_BACKUP) {
   const dir = path.join(path.dirname(DB), 'backup-' + new Date().toISOString().slice(0, 10));
   fs.mkdirSync(dir, { recursive: true });
@@ -182,6 +221,7 @@ try {
   for (const [site, vids] of groups) {
     const ph = vids.map(() => '?').join(',');
 
+    // 先收集受影响的天（改之前的 ts 分布，供后面重算 all 行）
     for (const t of tables) {
       for (const r of db.prepare(`SELECT DISTINCT ts FROM "${t}" WHERE event='pv' AND site_id=? AND vid IN (${ph})`)
         .all(site, ...vids)) touched.add(`${T.localDay(r.ts, tzOf(site))}|${site}`);
@@ -190,6 +230,7 @@ try {
       touched.add(`${T.localDay(r.start_ts, tzOf(site))}|${site}`);
     }
 
+    // 写明细（分批，避免参数个数爆表）；同时把原值记进备份
     for (const t of tables) {
       for (const part of chunks(vids, CHUNK)) {
         const p2 = part.map(() => '?').join(',');
@@ -204,6 +245,7 @@ try {
       }
     }
 
+    // 删假会话；整行备份，回滚时要能原样插回去
     for (const part of chunks(vids, CHUNK)) {
       const p2 = part.map(() => '?').join(',');
       for (const s of db.prepare(`SELECT * FROM sessions WHERE site_id=? AND vid IN (${p2})`).all(site, ...part)) {
@@ -220,6 +262,9 @@ try {
   process.exit(1);
 }
 
+// 备份文件落盘（COMMIT 之后写，写失败只是少了一份后悔药，不影响数据正确性）
+/* ★ 没有实际改动就别写备份文件：定时任务每天都会"命中"已经标过的同一批 vid，
+ *   那边 UPDATE 改 0 条，这边却留一个空 JSON —— 一天一个文件，纯垃圾。 */
 if (backup.visits.length || backup.sessions.length) {
   try {
     const rbDir = path.join(path.dirname(DB), 'rollback');
@@ -235,6 +280,8 @@ if (backup.visits.length || backup.sessions.length) {
 console.log(`明细改为 bot_masked：${updVisits} 条`);
 console.log(`删除假会话：${delSessions} 个`);
 
+// ── 4. 重算受影响的当天汇总（all 行的 UV/会话数来自 sessions，必须跟着变）
+/* 一件都没改就别算了：定时任务每天都会跑，空转时白扫 11 个 (日,站) 的会话表没有意义。 */
 let nDay = 0;
 if (updVisits || delSessions) {
   require('../../stat2/lib/session').clearSessionCache();

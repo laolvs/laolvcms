@@ -8,6 +8,24 @@
 
 ---
 
+## 未发布 — 统计系统：把没分出去的 AI / 机器拉取分出去（2026-12-18）
+
+**装的人能感觉到的事**：统计里「直接访问」和 UV 不再被匿名渲染抓取灌水。
+
+- 来源判定：UA 关键字改**大小写不敏感**（`meta-externalagent/1.1` 曾落 direct 768 条）；
+  新增 `Lightpanda` / `CorepinBot` / `ShapBot`（自报家门短 UA 不判伪造）与 9 条通用爬虫；
+  `Electron/` 桌面客户端、AI App 内置 WebView（`AppName/doubao` 等，归 AI 引荐）不误判。
+- 伪装流量第二类判据（`lib/mask.js`）：伪装普通 Chrome 的渲染抓取 ——
+  按「站点 × UA」分簇，`fresh-identity`（pv≥50、uv/pv≥0.85、click/ev≤5%）与
+  `burst`（pv≥150、uniq≤0.05、零交互、≤2h），命中走 `bot_masked` 通道。
+- 修复每日清理 OOM 静默挂掉（12-04 起）：`mask.scan` / `reagg` 改流式读取 + 只扫非机器行；
+  工具补 `busy_timeout=30000`；`reagg` 保留已标 `bot_masked`（撤销只走 `--unmark`）。
+- 蜘蛛面板增加「伪装流量」KPI；`ai-audit.js` 增 `bot_masked` 分类与告警行。
+- 2026-12-18 全站回填：59,496 条明细改 `bot_masked`、删 59,255 个假会话；
+  51puer 12 月 direct 19,357 → 2,801 PV，sessions 由 3,000+/天 回落到 ~150/天。
+
+---
+
 ## 1.2.0 — 内核提速与安全加固（2026-12-17）
 
 **装的人能感觉到的事**：页面更快、登录不再卡住整站、默认更安全。

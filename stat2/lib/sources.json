@@ -1,5 +1,5 @@
 {
-  "_meta": "来源判定字典。判定顺序见 lib/attr.js（bot → internal → ai → search → campaign → social → spam → referral → direct）。匹配方式：hosts=精确主机；domains=域（含所有子域，m.sogou.com 这类靠它）；wildcard=主机前缀（yandex. 收各国后缀）；aliases=utm_source 里的裸名（copilot / chatgpt 这种不带 .com 的写法）。2026-11-22 按线上真实漏判修正过一轮，回归用例见 test/ai-sources.test.js。",
+  "_meta": "来源判定字典。判定顺序见 lib/attr.js（bot → internal → ai → search → campaign → social → spam → referral → direct）。匹配方式：hosts=精确主机；domains=域（含所有子域，m.sogou.com 这类靠它）；wildcard=主机前缀（yandex. 收各国后缀）；aliases=utm_source 里的裸名（copilot / chatgpt 这种不带 .com 的写法）。UA 关键字按**大小写不敏感**匹配（2026-12-18：meta-externalagent/1.1 小写 UA 曾落进 direct）；noFake=true 表示自报家门的短 UA 不算伪造。2026-11-22、2026-12-18 按线上真实漏判修正过两轮，回归用例见 test/ai-sources.test.js。",
   "ai": [
     {
       "name": "chatgpt",
@@ -786,7 +786,8 @@
     {
       "name": "Meta-ExternalAgent",
       "ua": [
-        "Meta-ExternalAgent"
+        "Meta-ExternalAgent",
+        "meta-webindexer"
       ],
       "kind": "training"
     },
@@ -957,6 +958,33 @@
         "MiniMaxBot"
       ],
       "kind": "training"
+    },
+    {
+      "name": "Lightpanda",
+      "ua": [
+        "Lightpanda"
+      ],
+      "kind": "agent",
+      "noFake": true
+    },
+    {
+      "name": "CorepinBot",
+      "ua": [
+        "CorepinCrawl",
+        "CorepinBot",
+        "CorepinDocBot"
+      ],
+      "kind": "training",
+      "noFake": true
+    },
+    {
+      "name": "ShapBot",
+      "ua": [
+        "ShapBot",
+        "Shap-User"
+      ],
+      "kind": "search",
+      "noFake": true
     }
   ],
   "otherBots": [
@@ -1071,6 +1099,60 @@
         "Slackbot",
         "TelegramBot",
         "Discordbot"
+      ]
+    },
+    {
+      "name": "Dataprovider",
+      "ua": [
+        "Dataprovider.com"
+      ]
+    },
+    {
+      "name": "SoftThinkSiteIndex",
+      "ua": [
+        "SoftThinkSiteIndex"
+      ]
+    },
+    {
+      "name": "HanaleiBot",
+      "ua": [
+        "HanaleiBot"
+      ]
+    },
+    {
+      "name": "OusanBot",
+      "ua": [
+        "OusanBot"
+      ]
+    },
+    {
+      "name": "MagnumBot",
+      "ua": [
+        "MagnumBot"
+      ]
+    },
+    {
+      "name": "BitSightBot",
+      "ua": [
+        "BitSightBot"
+      ]
+    },
+    {
+      "name": "RootEvidence",
+      "ua": [
+        "RootEvidence"
+      ]
+    },
+    {
+      "name": "Storebot-Google",
+      "ua": [
+        "Storebot-Google"
+      ]
+    },
+    {
+      "name": "PagePeeker",
+      "ua": [
+        "PagePeeker"
       ]
     }
   ],
