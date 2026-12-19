@@ -255,6 +255,37 @@ function adminCards(ctx) {
 }
 
 
+// ── 写入前检查钩子 ──────────────────────────────────────────────
+// 插件除了「往前台塞一块 HTML」，还可以在**内容写入前**把关：
+// 插件 index.js 导出同名函数（如 content.beforeSave），返回 {ok:false,err} 即拦下。
+// 没装/关掉的插件不参与；钩子自己报错按放行处理（不让插件的 bug 堵住发文）。
+function check(hook, data, ctx) {
+  let list = [];
+  try { list = all().filter(s => s && s.enabled); } catch (e) { list = []; }
+  for (const s of list) {
+    let mod;
+    try { mod = require(path.join(DIR, s.dir, 'index.js')); } catch (e) { continue; }
+    const fn = mod && mod[hook];
+    if (typeof fn !== 'function') continue;
+    let r;
+    try { r = fn({ data: data || {}, ctx: ctx || {}, settings: s.settings || {}, s }); }
+    catch (e) {
+      console.error('[plugins] ' + s.key + ' 钩子 ' + hook + ' 执行出错（已放行）：' + (e && e.message));
+      continue;
+    }
+    if (r && r.ok === false) {
+      return {
+        ok: false,
+        err: String(r.err || '内容被拦截'),
+        code: String(r.code || ''),
+        plugin: s.key,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+
 function slotLabel(s) {
   return (SLOTS[s] && SLOTS[s].where) || s || '(未设置)';
 }
@@ -263,5 +294,5 @@ function slotList() { return Object.keys(SLOTS); }
 module.exports = {
   SLOTS, IN_SLOT, slotList, slotLabel,
   manifests, manifest, state, all, save, install,
-  render, adminCards, ensureSchema, DIR,
+  render, adminCards, ensureSchema, check, DIR,
 };

@@ -159,9 +159,27 @@ function getContent(id) {
   return { ...c, cats: metas.filter(m => m.type === 'category'), tags: metas.filter(m => m.type === 'tag'), translations: tr };
 }
 
+// 写入前让插件把关（唯一出口：不管从后台 API、导入包还是别处写文章，都要过这一道）。
+// 插件返回 ok:false 就抛 SPAM_BLOCKED，由调用方（admin-api 返回 422、导入页显示原因）接住。
+function guardContent(fields, ctx) {
+  let r;
+  try { r = require('./plugins').check('content.beforeSave', fields, ctx || {}); }
+  catch (e) {
+    console.error('[content-guard] 钩子执行失败（已放行）：' + (e && e.message));
+    return;
+  }
+  if (r && r.ok === false) {
+    const err = new Error(r.err || '内容被拦截');
+    err.code = r.code || 'SPAM_BLOCKED';
+    err.status = 422;
+    throw err;
+  }
+}
+
 function createContent(f) {
   const d = open();
   const t = now();
+  const bid = curBlog();
   
   const slug = f.slug || slugify(f.title) || '';
   const status = f.status || 'draft';
@@ -169,6 +187,14 @@ function createContent(f) {
   const y = publishedAt ? Number(publishedAt.slice(0, 4)) : null;
   const m = publishedAt ? Number(publishedAt.slice(5, 7)) : null;
   const body = f.content || '';
+  const type = CONTENT_TYPES.includes(f.type) ? f.type : 'post';
+  const authorId = f.author_id || 1;
+
+  guardContent({
+    id: 0, type, status, title: f.title || '(无标题)', slug,
+    excerpt: f.excerpt || '', description: f.description || '', keywords: f.keywords || '',
+    content: body, author_id: authorId, blog_id: bid,
+  }, { isNew: true, prevStatus: '', kind: 'content' });
 
   const r = d.prepare(
     `INSERT INTO contents
@@ -178,18 +204,18 @@ function createContent(f) {
      VALUES (?,?,?,?,?,?,?,?,?,'markdown',?,'',0,0,1,0,'',?,?,?,?,?,?)`
   ).run(
     
-    (CONTENT_TYPES.includes(f.type) ? f.type : 'post'), status,
+    type, status,
     f.title || '(无标题)', slug, f.excerpt || '', f.description || '', f.keywords || '',
     body, countWords(body),
-    f.author_id || 1,
+    authorId,
     publishedAt, y, m, t, t,
     
-    curBlog()
+    bid
   );
   const id = Number(r.lastInsertRowid);
   if (!slug) d.prepare('UPDATE contents SET slug=? WHERE id=?').run('p' + id, id);
   
-  if (status === 'publish') notifyPublished(id, curBlog());
+  if (status === 'publish') notifyPublished(id, bid);
   return id;
 }
 
@@ -204,9 +230,28 @@ function updateContent(id, f) {
   const d = open();
   const bid = curBlog();
   
-  const cur = d.prepare('SELECT status, published_at, pub_y, pub_m FROM contents WHERE id=? AND COALESCE(blog_id,1)=?')
+  const cur = d.prepare('SELECT * FROM contents WHERE id=? AND COALESCE(blog_id,1)=?')
     .get(Number(id), bid);
   if (!cur) return false;
+  // 合并后的最终稿过一遍插件把关：改标题/正文要过、草稿→发布要过；
+  // 往下架（改回 draft / 移回收站）不拦——不然垃圾文章反而删不掉。
+  const changing = ['title', 'slug', 'excerpt', 'content', 'keywords', 'description']
+    .some(k => f[k] !== undefined);
+  const merged = {
+    id: Number(id), type: cur.type,
+    title: f.title !== undefined ? f.title : cur.title,
+    slug: f.slug !== undefined ? f.slug : cur.slug,
+    excerpt: f.excerpt !== undefined ? f.excerpt : cur.excerpt,
+    description: f.description !== undefined ? f.description : cur.description,
+    keywords: f.keywords !== undefined ? f.keywords : cur.keywords,
+    content: f.content !== undefined ? f.content : cur.content,
+    status: f.status !== undefined ? f.status : cur.status,
+    author_id: cur.author_id, blog_id: bid,
+  };
+  const becomingPublish = merged.status === 'publish' && cur.status !== 'publish';
+  if (changing || becomingPublish) {
+    guardContent(merged, { isNew: false, prevStatus: cur.status, kind: 'content' });
+  }
   const t = now();
   const sets = [];
   const args = [];
@@ -408,7 +453,23 @@ function saveTranslation(groupId, lang, f) {
   const d = open();
   const gid = Number(groupId);
   const t = now();
-  const row = d.prepare('SELECT id FROM poly_contents WHERE group_id=? AND lang=?').get(gid, lang);
+  const row = d.prepare('SELECT id, title, slug, excerpt, content, status FROM poly_contents WHERE group_id=? AND lang=?').get(gid, lang);
+  // 译文也是对外内容：同样过插件把关（按主文章的 blog_id 归属）
+  let tblog = 1;
+  try {
+    const own = d.prepare('SELECT COALESCE(blog_id,1) AS b FROM contents WHERE id=?').get(gid);
+    if (own && own.b) tblog = Number(own.b) || 1;
+  } catch (e) { /* 查不到归属按主站 */ }
+  const tmerged = {
+    id: gid, type: 'translation', blog_id: tblog, author_id: 0,
+    title: f.title !== undefined ? f.title : (row ? row.title : ''),
+    slug: f.slug !== undefined ? f.slug : (row ? row.slug : ''),
+    excerpt: f.excerpt !== undefined ? f.excerpt : (row ? row.excerpt : ''),
+    description: '', keywords: '',
+    content: f.content !== undefined ? f.content : (row ? row.content : ''),
+    status: f.status !== undefined ? f.status : (row ? row.status : 'draft'),
+  };
+  guardContent(tmerged, { isNew: !row, prevStatus: row ? row.status : '', kind: 'translation' });
   if (row) {
     const sets = ['updated_at=?', 'manual_override=1', 'stale=0'];
     const args = [t];

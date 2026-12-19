@@ -47,8 +47,11 @@ function card(s) {
         <select name="slot">${slots.map(x =>
           `<option value="${esc(x)}"${x === s.slot ? ' selected' : ''}>${esc(P.slotLabel(x))}</option>`).join('')}
         </select></div>`
-    : `<p class="amuted asmall" style="margin:0 0 10px">
-        位置固定：<b>${esc(P.slotLabel(s.slot))}</b></p>`;
+    : (s.slot
+      ? `<p class="amuted asmall" style="margin:0 0 10px">
+        位置固定：<b>${esc(P.slotLabel(s.slot))}</b></p>`
+      : `<p class="amuted asmall" style="margin:0 0 10px">
+        不占前台位置：这个插件只在保存内容时把关，拦下的内容不会入库。</p>`);
 
   
   const settingFields = (s.schema || []).map(x => field(x, (s.settings || {})[x.k])).join('');
@@ -86,7 +89,9 @@ function card(s) {
     ${custom ? `<div class="aplug-custom"><h3 class="aplug-h3">数据</h3>${custom}</div>` : ''}
 
     <p class="amuted asmall" style="margin:12px 0 0;line-height:1.7">
-      关掉只是不显示，<b>数据一件都不会删</b>；再打开原来的还在。
+      ${s.slot
+        ? '关掉只是不显示，<b>数据一件都不会删</b>；再打开原来的还在。'
+        : '关掉就不再拦截，<b>已发布的内容不受影响</b>；再打开马上恢复。'}
     </p>
   </div>
 </section>`;

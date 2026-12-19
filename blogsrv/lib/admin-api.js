@@ -670,6 +670,10 @@ async function handle(ctx) {
 
     return json(res, 404, { ok: false, err: 'no such action' }), true;
   } catch (e) {
+    // 被插件拦下（垃圾内容 / 发布太频繁）：422，把原因原样告诉后台编辑器
+    if (e && (e.code === 'SPAM_BLOCKED' || e.status === 422)) {
+      return json(res, 422, { ok: false, err: e.message || '内容被拦截', code: e.code || 'BLOCKED' }), true;
+    }
     console.error('[admin-api]', action, e && e.message);
     return json(res, 500, { ok: false, err: e && e.message || 'error' }), true;
   }
