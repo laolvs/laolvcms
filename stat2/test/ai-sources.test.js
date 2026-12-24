@@ -142,7 +142,9 @@ const cat = (ref, extra) => A.classify({ ref, ua: 'Mozilla/5.0 (Windows NT 10.0)
     ['Mozilla/5.0 (compatible; Claude-User/1.0)', 'bot_ai', 'Claude-User'],
     ['Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)', 'bot_search', 'Googlebot'],
     ['Sogou web spider/4.0(+http://www.sogou.com/docs/help/webmasters.htm#07)', 'bot_search', 'Sogou spider'],
+    ['Sogou web spider/4.0', 'bot_search', 'Sogou spider'],
     ['Mozilla/5.0 (compatible; Bytespider; spider-feedback@bytedance.com)', 'bot_ai', 'Bytespider'],
+    ['Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Reflectionbot/1.0; +https://reflection.ai/bot) Chrome/159.0.0.0 Safari/537.36', 'bot_ai', 'Reflectionbot'],
     
     ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36', 'bot', 'HeadlessChrome'],
     ['Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36 PhantomJS/2.1', 'bot', 'PhantomJS'],
@@ -182,7 +184,7 @@ const cat = (ref, extra) => A.classify({ ref, ua: 'Mozilla/5.0 (Windows NT 10.0)
     
     ['YisouSpider', 'YisouSpider(神马)', true],
     ['YisouSpider   ', 'YisouSpider(神马)', true],
-    ['Sogou web spider/4.0', 'Sogou spider', true],          
+    ['Sogou web spider/4.0', 'Sogou spider', true],
     ['GPTBot', 'GPTBot', true],
     
     ['Mozilla/5.0 (compatible; YisouSpider/1.0; +http://www.shenma.com/spider.html)', 'YisouSpider(神马)', false],
@@ -212,12 +214,14 @@ const cat = (ref, extra) => A.classify({ ref, ua: 'Mozilla/5.0 (Windows NT 10.0)
     ['ShapBot/0.1.0', 'bot_ai', 'ShapBot'],
     ['Mozilla/5.0 (compatible; HubSpot Crawler/1.0)', 'bot', 'generic-bot'],
     ['HanaleiBot runid=abc', 'bot', 'HanaleiBot'],
+    ['Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko; compatible; Reflectionbot/1.0; +https://reflection.ai/bot) Chrome/159.0.0.0 Safari/537.36', 'bot_ai', 'Reflectionbot'],
   ];
   for (const [ua, c, n] of cases) {
     const r = A.classify({ ref: '', ua, siteDomain: '51puer.com' });
     assert.strictEqual(r.category, c, `${ua} 应归 ${c}，实际 ${r.category}`);
     assert.strictEqual(r.name, n, `${ua} 名字不对：${r.name}`);
   }
+  assert.strictEqual(A.classify({ ref: '', ua: 'Sogou web spider/4.0', siteDomain: 'x.com' }).category, 'bot_search', 'Sogou 官方短 UA 由 noFake 豁免，不落 bot_fake');
   // 小写 UA 不该被当成「伪造蜘蛛」（它带着完整 Mozilla 前缀）
   const m = A.classify({ ref: '', ua: cases[0][0], siteDomain: '51puer.com' });
   assert.strictEqual(m.category, 'bot_ai', 'meta-externalagent 是自报家门的 AI 爬虫，不该落 bot_fake');

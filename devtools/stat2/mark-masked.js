@@ -45,7 +45,7 @@ const rollbackFile = (args.find(a => a.startsWith('--rollback=')) || '').split('
 const DB = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'stats.db');
 const db = dbm.openDb(DB);
 // ★ 采集服务在写库：写前等锁（否则并发一撞就是 database is locked）
-try { db.exec('PRAGMA busy_timeout = 30000'); } catch (e) { }
+try { db.exec('PRAGMA busy_timeout = 60000'); } catch (e) { }
 
 const sites = new Map(db.prepare('SELECT id, name, domain, tz_offset FROM sites').all().map(s => [s.id, s]));
 const tzOf = id => (((sites.get(id) || {}).tz_offset) | 0) || 0;
@@ -216,18 +216,33 @@ let updVisits = 0;
 let delSessions = 0;
 const backup = { at: new Date().toISOString(), by: 'mark-masked', visits: [], sessions: [] };
 
-db.exec('BEGIN');
+// ★ 2026-12-20: 必须 BEGIN IMMEDIATE —— 先 SELECT 再 UPDATE 的延迟事务在 WAL 下
+//   只要采集侧在中间提交过，升级写锁会立刻 SQLITE_BUSY_SNAPSHOT（database is locked），
+//   busy_timeout 不重试，导致 --apply 连续多天全部失败。IMMEDIATE 提前拿写锁并等待。
+let begun = false;
+for (let attempt = 1; attempt <= 12 && !begun; attempt++) {
+  try { db.exec('BEGIN IMMEDIATE'); begun = true; }
+  catch (e) {
+    if (!/locked|busy/i.test(String(e.message)) || attempt === 12) throw e;
+    try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000); } catch (e2) { const t = Date.now(); while (Date.now() - t < 2000) { } }
+  }
+}
 try {
   for (const [site, vids] of groups) {
-    const ph = vids.map(() => '?').join(',');
-
-    // 先收集受影响的天（改之前的 ts 分布，供后面重算 all 行）
+    // 先收集受影响的天（改之前的 ts 分布，供后面重算 all 行）。
+    // ★ 必须分批：高量站点一个 UA 簇可超过 3 万 vid，SQLite 默认最多 999 个参数。
     for (const t of tables) {
-      for (const r of db.prepare(`SELECT DISTINCT ts FROM "${t}" WHERE event='pv' AND site_id=? AND vid IN (${ph})`)
-        .all(site, ...vids)) touched.add(`${T.localDay(r.ts, tzOf(site))}|${site}`);
+      for (const part of chunks(vids, CHUNK)) {
+        const p2 = part.map(() => '?').join(',');
+        for (const r of db.prepare(`SELECT DISTINCT ts FROM "${t}" WHERE event='pv' AND site_id=? AND vid IN (${p2})`)
+          .all(site, ...part)) touched.add(`${T.localDay(r.ts, tzOf(site))}|${site}`);
+      }
     }
-    for (const r of db.prepare(`SELECT start_ts FROM sessions WHERE site_id=? AND vid IN (${ph})`).all(site, ...vids)) {
-      touched.add(`${T.localDay(r.start_ts, tzOf(site))}|${site}`);
+    for (const part of chunks(vids, CHUNK)) {
+      const p2 = part.map(() => '?').join(',');
+      for (const r of db.prepare(`SELECT start_ts FROM sessions WHERE site_id=? AND vid IN (${p2})`).all(site, ...part)) {
+        touched.add(`${T.localDay(r.start_ts, tzOf(site))}|${site}`);
+      }
     }
 
     // 写明细（分批，避免参数个数爆表）；同时把原值记进备份

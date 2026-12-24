@@ -115,3 +115,13 @@ node tools/ai-audit.js --db /app/data/stats.db
 2. `reagg.js` 保留已标 `bot_masked`（避免判据调整后把旧标记洗回 direct）。
 3. 复测：`stat2/test/all.js` 19 个测试文件 / 192 条断言全过（新增 `mask-render.test.js` 9 组、
    `ai-sources.test.js` 加大小写/新名单/Electron/豆包 WebView 断言）。
+
+### 5.5 2026-12-24 增补：以 atsvg.com 复核 AI / 搜索来路
+
+- 明确 AI：Meta-ExternalAgent、ChatGPT、豆包 App 均能识别；Reflectionbot 补进 AI 训练爬虫。
+- 搜索：Bing、百度、搜狗、360、Google、DuckDuckGo 主机识别正常；Bing 关键词被跳转/Referrer-Policy
+  剥离，现有明细无法恢复，不猜关键词。
+- `Sogou web spider/4.0` 是官方真蜘蛛，短 UA 不再判伪造；历史明细 4,509 条改为 `bot_search`。
+- 今日 direct 从异常高位回落到正常量级；30 日 `bot_masked` 25,366 PV，明确 AI 3,151 PV、
+  搜索 680 PV。完整判据与恢复边界见《伪装流量判定》8.7。
+- 回归测试：19 个文件 / 197 条断言全过。

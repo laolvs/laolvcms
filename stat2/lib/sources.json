@@ -672,7 +672,8 @@
         "Sogou web spider",
         "Sogou-Test-Spider",
         "sogouspider"
-      ]
+      ],
+      "noFake": true
     },
     {
       "name": "YisouSpider(神马)",
@@ -788,6 +789,13 @@
       "ua": [
         "Meta-ExternalAgent",
         "meta-webindexer"
+      ],
+      "kind": "training"
+    },
+    {
+      "name": "Reflectionbot",
+      "ua": [
+        "Reflectionbot"
       ],
       "kind": "training"
     },

@@ -16,6 +16,9 @@ function pv(site, ua, vid, ts, path = '/') {
 function clk(site, ua, vid, ts) {
   return { site_id: site, vid, ua, event: 'click', path: '/', ts };
 }
+function leave(site, ua, vid, ts) {
+  return { site_id: site, vid, ua, event: 'leave', path: '/', ts };
+}
 
 {
   // A 新身份簇：60 PV / 60 vid / 零交互 → fresh-identity
@@ -53,7 +56,7 @@ function clk(site, ua, vid, ts) {
   const rows = [];
   for (let i = 0; i < 221; i++) rows.push(pv('s4', UA_HUMAN, 'g' + (++seq), 1000 + i));
   for (let i = 0; i < 28; i++) rows.push(clk('s4', UA_HUMAN, 'g' + i, 1000 + i));
-  const r = mask.detectRender(rows);
+  const r = mask.detectRender(rows, { siteFeatures: { s4: 'depth,heat' } });
   assert.strictEqual(r.groups.length, 0, '点击率 >5% 的灰组应放过（宁漏勿错）');
   ok('灰组（221 PV / 28 click，点击率 12.7%）→ 放过');
 }
@@ -76,6 +79,63 @@ function clk(site, ua, vid, ts) {
   const r = mask.detectRender(rows);
   assert.strictEqual(r.groups.length, 0, '跨度 300h 不该判 burst');
   ok('burst 跨度上限：同样 160 PV / 2 vid 但跨 300h → 不命中');
+}
+
+{
+  // depth-only 站点：一页一身份，但正常离开率 19.6% → 是真人灰组，不命中
+  const rows = [];
+  for (let i = 0; i < 163; i++) rows.push(pv('s-depth-human', UA_HUMAN, 'dh' + (++seq), 1000 + i));
+  for (let i = 0; i < 32; i++) rows.push(leave('s-depth-human', UA_HUMAN, 'dh' + i, 1000 + i));
+  const r = mask.detectRender(rows, { siteFeatures: { 's-depth-human': 'depth' } });
+  assert.strictEqual(r.groups.length, 0, 'depth-only 高离开率组应放过');
+  ok('depth-only 反例（163 PV / 19.6% leave）→ 不命中');
+}
+
+{
+  // 有热埋点站点：点击率只有 1%，但仍是真人交互 → 不能按旧 5% 阈值放过
+  const rows = [];
+  for (let i = 0; i < 100; i++) rows.push(pv('s-heat-human', UA_HUMAN, 'hh' + (++seq), 1000 + i));
+  rows.push(clk('s-heat-human', UA_HUMAN, 'hh1', 1000));
+  const r = mask.detectRender(rows, { siteFeatures: { 's-heat-human': 'depth,heat' } });
+  assert.strictEqual(r.groups.length, 0, '有点击就不得按 fresh-identity 命中');
+  ok('热埋点反例（100 PV / 1 click / 点击率 1%）→ 不命中');
+}
+
+{
+  // 有热埋点但零点击、低离开率 → 仍可识别为渲染抓取
+  const rows = [];
+  for (let i = 0; i < 100; i++) rows.push(pv('s-heat-bot', UA154, 'hb' + (++seq), 1000 + i));
+  for (let i = 0; i < 2; i++) rows.push(leave('s-heat-bot', UA154, 'hb' + i, 1000 + i));
+  const r = mask.detectRender(rows, { siteFeatures: { 's-heat-bot': 'depth,heat' } });
+  assert.strictEqual(r.groups.length, 1, '零点击且低离开率仍应命中');
+  assert.strictEqual(r.groups[0].rule, 'fresh-identity');
+  assert.strictEqual(r.groups[0].leaveRate, 0.02);
+  assert.strictEqual(r.groups[0].instrumented, true);
+  ok('热埋点正例（100 PV / 0 click / 2% leave）→ fresh-identity');
+}
+
+{
+  // 大簇稀疏交互：1200 PV 中仅 6 个身份有点击 → 命中，但 6 个交互身份不标
+  const rows = [];
+  const vids = Array.from({ length: 1200 }, (_, i) => 'sp' + (++seq));
+  for (let i = 0; i < 1200; i++) rows.push(pv('s-sparse', UA154, vids[i], 1000 + i));
+  for (let i = 0; i < 6; i++) rows.push(clk('s-sparse', UA154, vids[i], 1000 + i));
+  const r = mask.detectRender(rows, { siteFeatures: { 's-sparse': 'depth,heat' } });
+  assert.strictEqual(r.groups.length, 1, '大簇稀疏交互应命中');
+  assert.strictEqual(r.groups[0].rule, 'fresh-identity-sparse');
+  assert.strictEqual(r.vids.size, 1194, '只标零交互身份，6 个点击身份必须放过');
+  for (let i = 0; i < 6; i++) assert.strictEqual(r.vids.has('s-sparse' + mask.SEP + vids[i]), false);
+  ok('大簇稀疏交互（1200 PV / 6 个点击身份）→ 命中且保留交互身份');
+}
+
+{
+  // 事件埋点站点：出现任意 ev，即使事件率低于旧 5% 阈值，也不命中
+  const rows = [];
+  for (let i = 0; i < 100; i++) rows.push(pv('s-ev-human', UA_HUMAN, 'eh' + (++seq), 1000 + i));
+  rows.push({ site_id: 's-ev-human', vid: 'eh1', ua: UA_HUMAN, event: 'ev', path: '/', ts: 1000 });
+  const r = mask.detectRender(rows, { siteFeatures: { 's-ev-human': 'depth,ev' } });
+  assert.strictEqual(r.groups.length, 0, '有自定义事件就不得命中');
+  ok('事件埋点反例（100 PV / 1 ev / 事件率 1%）→ 不命中');
 }
 
 {

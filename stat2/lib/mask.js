@@ -15,15 +15,23 @@ const BUILTIN_RE = /MicroMessenger|QQBrowser|UCBrowser|Weibo|DingTalk|AlipayClie
 //   UA 名单永远追不上（它们不自报家门），但这批「一人一页、零交互」的簇在数据上分得开。
 //
 // 判据（按 站点 × 精确 UA 分簇；先排除 UA 已被名单认出的机器）：
-//   A 新身份簇：pv>=50 且 唯一 vid 占比>=0.85 且 click/pv<=0.05 且 ev/pv<=0.05
-//   B 单身份猛刷：pv>=150 且 唯一 vid 占比<=0.05 且 click+ev==0 且 时间跨度<=2h
-//   宁漏勿错：阈值内必须同时满足「近一页一身份」+「零交互」；有人类点击的灰组（如 Chrome/148 221 PV/28 click）
-//   直接放过。命中的 vid 走既有 bot_masked（伪装流量）通道：改明细 + 删假会话 + 重算聚合。
+//   A 新身份簇：pv>=50 且 唯一 vid 占比>=0.85 且 leave/pv<=0.05
+//      · 站点埋了 heat/ev：还要求 click+ev==0（小簇有点击就放过，不能再按 5% 放行）
+//      · 站点只有 depth：没有点击事件可看，改用 leave/pv<=0.05 当「零交互」代理
+//   A2 大簇稀疏交互：pv>=1000 且 唯一 vid 占比>=0.85 且 交互 vid 占比<=1%
+//      且 leave/pv<=0.05；只标零交互 vid，放过簇内有点击/事件的真人
+//   B 单身份猛刷：pv>=150 且 唯一 vid 占比<=0.05 且 click+ev==0 且 leave/pv<=0.05 且 时间跨度<=2h
+//   宁漏勿错：微信/QQ/UC 等内置浏览器与 AI App 真人流量一律排除；有人类点击或正常离开的灰组
+//   （如 Chrome/148 221 PV/28 click、Chrome/111 489 PV/322 leave）直接放过。
+//   命中的 vid 走既有 bot_masked（伪装流量）通道：改明细 + 删假会话 + 重算聚合。
 const RENDER_DEFAULTS = {
   minPv: 50,
   minUniqueVid: 0.85,
   maxClickRate: 0.05,
   maxEvRate: 0.05,
+  maxLeaveRate: 0.05,
+  sparseMinPv: 1000,
+  maxActiveVidRate: 0.01,
   burstMinPv: 150,
   burstMaxHours: 2,
   burstMaxUniqueVid: 0.05,
@@ -161,13 +169,14 @@ function renderCollector(O) {
       g = {
         site, ua, pv: 0, clicks: 0, evs: 0, leaves: 0,
         vids: new Set(), vidPv: new Map(), paths: new Map(),
+        activeVids: new Set(), leaveVids: new Set(),
         mn: Infinity, mx: -Infinity,
       };
       groups.set(key, g);
     }
-    if (r.event === 'click') g.clicks++;
-    else if (r.event === 'ev') g.evs++;
-    else if (r.event === 'leave') g.leaves++;
+    if (r.event === 'click') { g.clicks++; g.activeVids.add(r.vid); }
+    else if (r.event === 'ev') { g.evs++; g.activeVids.add(r.vid); }
+    else if (r.event === 'leave') { g.leaves++; g.leaveVids.add(r.vid); }
     else if (r.event === 'pv') {
       const vk = site + SEP + r.vid;
       vidTotal.set(vk, (vidTotal.get(vk) || 0) + 1);
@@ -189,10 +198,19 @@ function renderCollector(O) {
       const uniq = g.pv ? uv / g.pv : 0;
       const clickRate = g.pv ? g.clicks / g.pv : 0;
       const evRate = g.pv ? g.evs / g.pv : 0;
+      const leaveRate = g.pv ? g.leaves / g.pv : 0;
       const spanH = g.mn <= g.mx ? (g.mx - g.mn) / 3600 : 0;
+      const feats = String((O.siteFeatures && O.siteFeatures[g.site]) || '').split(',').map(s => s.trim());
+      const instrumented = feats.includes('heat') || feats.includes('ev');
+      // 有点击埋点时「零交互」必须是字面意义的 0；没有点击埋点时，leave 率是唯一可用的交互代理。
+      const quiet = instrumented ? (g.clicks === 0 && g.evs === 0) : true;
+      const leaveOk = leaveRate <= O.maxLeaveRate;
+      const activeVidRate = uv ? g.activeVids.size / uv : 1;
       let rule = '';
-      if (uniq >= O.minUniqueVid && clickRate <= O.maxClickRate && evRate <= O.maxEvRate) rule = 'fresh-identity';
-      else if (g.pv >= O.burstMinPv && uniq <= O.burstMaxUniqueVid && g.clicks === 0 && g.evs === 0 && spanH <= O.burstMaxHours) rule = 'burst';
+      if (uniq >= O.minUniqueVid && quiet && leaveOk) rule = 'fresh-identity';
+      else if (instrumented && g.pv >= O.sparseMinPv && uniq >= O.minUniqueVid &&
+               activeVidRate <= O.maxActiveVidRate && leaveOk) rule = 'fresh-identity-sparse';
+      else if (g.pv >= O.burstMinPv && uniq <= O.burstMaxUniqueVid && g.clicks === 0 && g.evs === 0 && leaveOk && spanH <= O.burstMaxHours) rule = 'burst';
       if (!rule) continue;
 
       let topPathN = 0, topPathName = '';
@@ -200,7 +218,8 @@ function renderCollector(O) {
       hitGroups.push({
         site: g.site, ua: g.ua, pv: g.pv, uv,
         uniq: +uniq.toFixed(3), clicks: g.clicks, evs: g.evs, leaves: g.leaves,
-        clickRate: +clickRate.toFixed(3), evRate: +evRate.toFixed(3),
+        clickRate: +clickRate.toFixed(3), evRate: +evRate.toFixed(3), leaveRate: +leaveRate.toFixed(3),
+        instrumented, activeVids: g.activeVids.size, activeVidRate: +activeVidRate.toFixed(4),
         spanH: +spanH.toFixed(2), rule,
         topPathName, topPathShare: +(g.pv ? topPathN / g.pv : 0).toFixed(2),
         _g: g,
@@ -211,6 +230,8 @@ function renderCollector(O) {
     let approved = 0;
     for (const hg of hitGroups) {
       for (const vid of hg._g.vids) {
+        // 簇级命中后仍按身份复核：有明确交互的身份不标，宁可漏判也不误伤。
+        if (hg.instrumented ? hg._g.activeVids.has(vid) : hg._g.leaveVids.has(vid)) continue;
         const vk = hg.site + SEP + vid;
         const total = vidTotal.get(vk) || 0;
         const inGroup = hg._g.vidPv.get(vid) || 0;
@@ -248,14 +269,19 @@ function scanRender(db, opts = {}) {
   if (opts.site) { where.push('site_id=?'); args.push(opts.site); }
   if (opts.since) { where.push('ts>=?'); args.push(opts.since); }
   const tables = opts.tables || require('./time').existingTables(db);
-  const acc = renderCollector({ ...RENDER_DEFAULTS, ...(opts.options || {}) });
-  const botUa = new Map();   // ua -> 是否名单里的机器（大小写不敏感之后也要先剔掉，别把 HeadlessChrome 降级成匿名伪装）
-  const isKnownBot = ua => {
+  let siteFeatures = {};
+  try {
+    siteFeatures = Object.fromEntries(db.prepare('SELECT id, features FROM sites').all().map(r => [r.id, r.features || '']));
+  } catch (e) { /* 单测/旧库没有 sites 表时按无点击埋点处理 */ }
+  const acc = renderCollector({ ...RENDER_DEFAULTS, ...(opts.options || {}), siteFeatures });
+  const uaClass = new Map();   // ua -> 是否应排除（机器 / 社交 App / AI App 真人流量）
+  const isExcludedUa = ua => {
     const s = String(ua || '');
-    let v = botUa.get(s);
+    let v = uaClass.get(s);
     if (v === undefined) {
-      v = /^bot/.test(attr.classify({ ref: '', ua: s, siteDomain: '' }).category || '');
-      botUa.set(s, v);
+      const c = attr.classify({ ref: '', ua: s, siteDomain: '' }).category || '';
+      v = BUILTIN_RE.test(s) || /^bot/.test(c) || c === 'social' || c === 'ai';
+      uaClass.set(s, v);
     }
     return v;
   };
@@ -268,7 +294,7 @@ function scanRender(db, opts = {}) {
       continue;
     }
     for (const r of st) {
-      if (isKnownBot(r.ua)) continue;
+      if (isExcludedUa(r.ua)) continue;
       acc.add(r);
     }
   }
