@@ -60,11 +60,8 @@ function createSession(userId, email, meta) {
 }
 
 function clientIp(req) {
-  return String(
-    (req.headers['cf-connecting-ip'] ||
-      String(req.headers['x-forwarded-for'] || '').split(',')[0] ||
-      (req.socket && req.socket.remoteAddress) || '')
-  ).trim().slice(0, 60);
+  return String(require('./edge-guard').clientIp(req, { trustForwarded: true, cfFirst: true }))
+    .replace(/^::ffff:/, '').slice(0, 60);
 }
 
 async function getSession(req) {

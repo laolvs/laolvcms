@@ -23,4 +23,11 @@ function memo(key, fn) {
   return v;
 }
 
-module.exports = { run, current, currentRes, memo };
+function clearMemo(req, key) {
+  if (!req) return;
+  const m = memos.get(req);
+  if (!m) return;
+  if (key == null) m.clear(); else m.delete(key);
+}
+
+module.exports = { run, current, currentRes, memo, clearMemo };

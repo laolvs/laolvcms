@@ -60,6 +60,7 @@ const MENU = [
     ],
   },
   { p: 'bots', t: '蜘蛛统计', i: 'bots' },
+  { p: 'downloads', t: '下载统计', i: 'download' },
   { p: 'config', t: '配置', i: 'config' },
 ];
 
@@ -70,8 +71,14 @@ const RANGES = [
   ['30', '近 30 天'], ['90', '近 90 天'],
 ];
 
-function menuHtml(active, isAdmin) {
-  const main = MENU.map(m => {
+// 下载统计是按站点开通的插件：没开通的站点连菜单都不出现
+function visibleMenu(plugins) {
+  const on = !!(plugins && plugins.downloads);
+  return on ? MENU : MENU.filter(m => m.p !== 'downloads');
+}
+
+function menuHtml(active, isAdmin, plugins) {
+  const main = visibleMenu(plugins).map(m => {
     if (m.p) return `<a data-p="${m.p}"${active === m.p ? ' class="on"' : ''}>${navIcon(m.i)}<span class="ms-nl">${H.esc(t(m.t))}</span></a>`;
     const open = m.items.some(([p]) => p === active) ? ' open' : '';
     return `<div class="ms-nav-grp${open}">
@@ -113,6 +120,7 @@ const NAVI = {
     <circle cx="7.6" cy="11.6" r="1" fill="currentColor" stroke="none"/>
     <circle cx="12.4" cy="11.6" r="1" fill="currentColor" stroke="none"/>
     <path d="M10 7.2V4.6"/><circle cx="10" cy="3.6" r="1.1"/>`,
+  download: `<path d="M10 3.4v9"/><path d="M6.5 9.2 10 12.8l3.5-3.6"/><path d="M4 14.6v2.2h12v-2.2"/>`,
   config: `<path d="M3.2 6.4h13.6M3.2 13.6h13.6"/>
     <circle cx="7.2" cy="6.4" r="1.9"/><circle cx="12.8" cy="13.6" r="1.9"/>`,
 };
@@ -289,7 +297,7 @@ ${ctx.standalone ? `<div class="ms-shell ms-shell-flat">
   </main>
 </div>` : `<div class="ms-shell">
   <aside class="ms-side">
-    <nav class="ms-nav" id="nav">${menuHtml(active, isAdmin)}</nav>
+    <nav class="ms-nav" id="nav">${menuHtml(active, isAdmin, ctx.plugins)}</nav>
     ${isShare ? '' : `<div class="ms-side-foot">
       <span class="ms-foot-me" title="${H.esc(user?.display || user?.email || '')}">${H.esc(user?.display || user?.email || '')}</span>
     </div>`}
@@ -338,4 +346,4 @@ ${ctx.embed ? `<script>(function(){
 </body></html>`;
 }
 
-module.exports = { layout, footBar, noticeBar, menuHtml, MENU, RANGES, flatPanels, esc: H.esc, fmt: H.fmt, pct: H.pct, dur: H.dur, bar: H.bar, empty: H.empty };
+module.exports = { layout, footBar, noticeBar, menuHtml, visibleMenu, MENU, RANGES, flatPanels, esc: H.esc, fmt: H.fmt, pct: H.pct, dur: H.dur, bar: H.bar, empty: H.empty };

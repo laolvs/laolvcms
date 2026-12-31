@@ -3,6 +3,7 @@
 const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
+const S = require('./sqlite-seam');
 
 const DB_FILE = process.env.DB_FILE || path.join(__dirname, '..', 'data', 'account.db');
 
@@ -10,18 +11,18 @@ function openDb(file) {
   const f = file || DB_FILE;
   fs.mkdirSync(path.dirname(f), { recursive: true });
   const db = new DatabaseSync(f);
-  db.exec('PRAGMA journal_mode = WAL');
-  db.exec('PRAGMA synchronous = NORMAL');
-  db.exec('PRAGMA foreign_keys = ON');
-  db.exec('PRAGMA busy_timeout = 5000');
+  S.tuneWrite(db, { busyTimeout: 5000 });
+  S.wrapPrepare(db, { max: Number(process.env.ACCOUNTD_STMT_MAX) || 600 });
   migrate(db);
+  if (db.__stmtCache) db.__stmtCache.clear();
   return db;
 }
 
 function openReadonly(file) {
   const f = file || DB_FILE;
   const db = new DatabaseSync(f, { readOnly: true });
-  db.exec('PRAGMA busy_timeout = 3000');
+  S.tuneRead(db, { busyTimeout: 3000, cacheSize: -4096, mmapMb: 0 });
+  S.wrapPrepare(db, { max: Number(process.env.ACCOUNTD_STMT_MAX) || 600 });
   return db;
 }
 

@@ -5,6 +5,7 @@ const path = require('path');
 const crypto = require('crypto');
 const zlib = require('zlib');
 
+const G = require('./lib/edge-guard');
 const { STAT: PUBLIC_ORIGIN, BLOG: PUBLIC_ORIGIN_BLOG, LOGIN_LOCAL } = require('./lib/origins');
 
 const dbm = require('./lib/db');
@@ -282,14 +283,30 @@ function touchLogin(userId, req) {
 }
 
 
-function isHttps(req) {
-  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
-  if (proto) return proto === 'https';
-  if (req.headers['cf-visitor']) {
-    try { return JSON.parse(req.headers['cf-visitor']).scheme === 'https'; } catch (e) {  }
-  }
-  return !!(req.socket && req.socket.encrypted);
-}
+// C1 入口防务：Host 白名单、同源、可信 IP、限流统一走 edge-guard
+const EDGE_OPTS = {
+  trustForwarded: true,
+  cfFirst: true,
+  ownHost: (() => { try { return new URL(PUBLIC_ORIGIN).hostname.toLowerCase(); } catch (e) { return ''; } })(),
+  backHosts: [
+    HOST, 'stat2',
+    // 同网段内部容器名（博客配色同步等 POST /api/channel/theme 用容器名做 Host）
+    'bbssrv', 'mini-stats', 'blogsrv-new', 'accountd', 'dirsrv', 'codesrv',
+    String(process.env.BACK_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+    ...(() => { try { return [new URL(PUBLIC_ORIGIN_BLOG).hostname.toLowerCase()]; } catch (e) { return []; } })(),
+  ].flat(),
+  extraHosts: [HOST, 'stat2'],
+};
+function isHttps(req) { return G.isHttps(req, EDGE_OPTS); }
+
+const STAT_GATE = G.createRateGate({
+  enabled: String(process.env.RATE_GATE || '1') !== '0',
+  rules: [
+    { id: 'stat-login', methods: ['POST'], re: /^\/api\/(?:login|register|forgot)/, limit: 20, win: 10 * 60e3 },
+    { id: 'stat-admin', methods: ['GET','POST'], re: /^\/admin-api\//, limit: 300, win: 10 * 60e3 },
+    { id: 'stat-write', methods: ['POST','PATCH','DELETE'], re: /^\/(?:api|admin)\//, limit: 300, win: 10 * 60e3 },
+  ],
+});
 
 const PANEL_TYPE = 'text/plain; charset=utf-8';
 
@@ -544,16 +561,7 @@ function hostOfOrigin(req) {
   return null;
 }
 
-function sameOriginWrite(req) {
-  const host = String(req.headers.host || '').toLowerCase();
-  if (!host) return false;
-  const pick = v => { try { return new URL(v).host.toLowerCase(); } catch { return null; } };
-  const o = pick(req.headers.origin);
-  if (o) return o === host;
-  const r = pick(req.headers.referer);
-  if (r) return r === host;
-  return false;
-}
+function sameOriginWrite(req) { return G.sameOrigin(req, EDGE_OPTS); }
 
 let _ikeyLoaded = false, _ikey = '';
 function internalKey() {
@@ -729,15 +737,22 @@ async function handle(req, res, u, p, locale) {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  // Host 白名单：伪造 Host 直接 421，不进入业务逻辑
+  if (!G.hostAllowed(req.headers.host, EDGE_OPTS)) {
+    return json(res, 421, { ok: false, err: 'misdirected request' });
+  }
   if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
 
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type',
-      'Access-Control-Max-Age': '86400',
+  // 统一限流（采集入口 /collect 不在此列，避免误杀真实访客）
+  try {
+    const rg = STAT_GATE.check(req, p, auth.clientIp(req));
+    if (rg) return json(res, 429, { ok: false, err: '操作太频繁，请稍后再试' }, {
+      'Retry-After': String(rg.retryAfter), 'Cache-Control': 'no-store',
     });
+  } catch (e) { console.error('[rate-gate]', e && e.message); }
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, G.corsHeaders(req, { allowAny: true, methods: 'GET,POST,OPTIONS' }, true));
     return res.end();
   }
 
@@ -1678,6 +1693,75 @@ async function handle(req, res, u, p, locale) {
     return json(res, r.ok ? 200 : 400, r);
   }
 
+  if (p === '/api/downloads/sync' || p === '/api/downloads/config') {
+    if (req.method !== 'POST') return json(res, 405, { ok: false, err: '只接受 POST' });
+    const sess = await auth.getSession(req);
+    if (!sess) return json(res, 401, { ok: false, err: '请先登录' });
+    const raw = await readBody(req, 256 * 1024);
+    if (raw === null) return json(res, 413, { ok: false, err: '请求太大' });
+    const isForm = /application\/x-www-form-urlencoded/i.test(String(req.headers['content-type'] || ''));
+    let b = {};
+    if (isForm) {
+      if (!sameOriginWrite(req)) return json(res, 403, { ok: false, err: '来源不对，拒绝写入' });
+      b = Object.fromEntries(new URLSearchParams(raw));
+    } else {
+      try { b = JSON.parse(raw || '{}'); } catch (e) { return json(res, 400, { ok: false, err: '请求不是 JSON' }); }
+    }
+    const site = siteById(String(b.site || ''));
+    if (!site) return json(res, 404, { ok: false, err: '没有这个站点' });
+    if (!auth.canWrite(auth.roleOfWithAdmin(site.id, sess))) {
+      return json(res, 403, { ok: false, err: '只有站点所有者能操作' });
+    }
+    const DL = require('./lib/downloads');
+    if (!DL.siteAllowed(site)) return json(res, 403, { ok: false, err: '该站点未开通下载统计插件' });
+    const back = '/admin?p=downloads&r=' + encodeURIComponent(String(b.r || 'today')) + '&site=' + encodeURIComponent(site.id);
+    if (p === '/api/downloads/sync' && !DL.pluginOn(db, site)) {
+      return json(res, 403, { ok: false, err: '该站点未启用下载统计插件' });
+    }
+    if (p === '/api/downloads/config') {
+      const targets = String(b.targets || '').split(/\r?\n/).map(line => {
+        const m = /^\s*(\S+)(?:\s+(\S+))?\s*$/.exec(line);
+        return m ? { host: m[1], prefix: m[2] || '/' } : null;
+      }).filter(Boolean);
+      const cfg = DL.saveConfig(db, site, {
+        enabled: b.enabled === '1' || b.enabled === 1 || b.enabled === true || b.enabled === 'on' || b.enabled === 'true',
+        zone: b.zone, tokenFile: b.tokenFile, targets,
+        exts: b.exts, backfillDays: b.backfillDays,
+      });
+      OPS.audit({
+        actor: { userId: sess.userId, email: sess.email }, ip: auth.clientIp(req),
+        action: 'downloads.config', target: 'sites:' + site.id,
+        detail: '改下载统计插件配置：' + cfg.targets.map(t => t.host + t.prefix).join(', '),
+      });
+      dropSiteCache();
+      if (isForm) {
+        res.writeHead(303, { Location: back + '&m=' + encodeURIComponent('配置已保存'), 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return json(res, 200, { ok: true, config: cfg });
+    }
+    const mode = String(b.mode || 'recent');
+    if (mode === 'backfill') {
+      const cfg = DL.getConfig(db, site);
+      const days = cfg.backfillDays || 31;
+      DL.syncSite(db, site, { days, backfill: true }).catch(() => { });
+      const m = '已开始后台回补最近 ' + days + ' 天，约半分钟后刷新本页查看';
+      if (isForm) {
+        res.writeHead(303, { Location: back + '&m=' + encodeURIComponent(m), 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+      return json(res, 202, { ok: true, started: true, msg: m });
+    }
+    const r = await DL.syncSite(db, site, { days: 2 });
+    if (r.ok) dropSiteCache();
+    const m = r.ok ? ('同步完成：' + r.from + ' ~ ' + r.to + '，' + r.rows + ' 行') : ('同步失败：' + r.err);
+    if (isForm) {
+      res.writeHead(303, { Location: back + '&m=' + encodeURIComponent(m), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
+    return json(res, r.ok ? 200 : 500, r);
+  }
+
   if (p === '/panel') {
     const q = Object.fromEntries(u.searchParams);
     const sess = await auth.getSession(req);
@@ -1694,6 +1778,10 @@ async function handle(req, res, u, p, locale) {
     if (!role) return txt(res, 403, '<div class="ms-empty"><b>没有权限</b>登录或让管理员给你授权</div>', 'text/html; charset=utf-8');
 
     const panel = q.p || 'overview';
+    // 下载统计只对开通的站点开放（/panel 是面板片段接口，同样要挡）
+    if (panel === 'downloads' && !require('./lib/downloads').pluginOn(db, site)) {
+      return txt(res, 404, '<div class="ms-empty"><b>没有这个面板</b></div>', 'text/html; charset=utf-8');
+    }
     const cacheable = panel !== 'realtime' && !q.nocache;
 
     const useEtag = cacheable && panel !== 'realtime';
@@ -1785,13 +1873,13 @@ async function handle(req, res, u, p, locale) {
   if (p === '/login' || p === '/register' || p === '/forgot' || p === '/account') {
     const q = Object.fromEntries(u.searchParams);
     if (p !== '/account' && (await auth.getSession(req))) {
-      const back = q.back && /^\//.test(q.back) ? q.back : '/admin';
+      const back = G.safeBack(q.back, '/admin');
       res.writeHead(302, { Location: back, 'Cache-Control': 'no-store' });
       return res.end();
     }
     
     if (LOGIN_LOCAL && p === '/login') {
-      const back = q.back && /^\//.test(q.back) ? q.back : '/admin';
+      const back = G.safeBack(q.back, '/admin');
       if (req.method === 'POST') {
         const r = await localLoginAttempt(req, await readBody(req));
         if (r.ok) {
@@ -1811,7 +1899,7 @@ async function handle(req, res, u, p, locale) {
       });
       return htmlEtag(res, req, page, 200, '', { 'Cache-Control': 'no-store' });
     }
-    const backPath = q.back && /^\//.test(q.back) ? q.back : '/admin' + (p === '/account' ? '' : '');
+    const backPath = G.safeBack(q.back, '/admin');
     const target = p === '/forgot' ? '/forgot'
       : p === '/account' ? '/account' + (q.p ? '?p=' + encodeURIComponent(q.p) : '')
       : (p === '/register' ? '/register' : '/login');
@@ -1963,8 +2051,18 @@ ${inlineCss(['admin.css'])}</head><body>
     }
 
     const site = sites.find(s => s.id === siteId);
-    const active = q.p && panels.MAP[q.p] ? q.p : 'overview';
+    // 下载统计插件按站点开通：未开通的站点不显示菜单，直接访问 p=downloads 也拉回概况
+    const dlOn = require('./lib/downloads').pluginOn(db, site);
     const range = q.r || 'today';
+    let active = q.p && panels.MAP[q.p] ? q.p : 'overview';
+    if (active === 'downloads' && !dlOn) {
+      const qs = new URLSearchParams();
+      qs.set('p', 'overview');
+      qs.set('r', range);
+      qs.set('site', site.id);
+      res.writeHead(302, { Location: '/admin?' + qs.toString(), 'Cache-Control': 'no-store' });
+      return res.end();
+    }
 
     let content = '';
     let hasData = true;
@@ -1991,6 +2089,7 @@ ${inlineCss(['admin.css'])}</head><body>
       build: BUILD_ID,
       isAdmin: !!(sess && sess.isAdmin),
       locale, search: u.search,
+      plugins: { downloads: dlOn },
       content,
       inlineStyle: inlineCss(['admin.css']),
     });
@@ -2006,6 +2105,9 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => {
     console.log(`mini-stats v2 listening ${HOST}:${PORT} db=${DB_FILE}`);
     startRetention();
+    try {
+      require('./lib/downloads').startScheduler(db, (m) => console.log(m), () => { try { dropSiteCache(); } catch (e) { } });
+    } catch (e) { console.error('下载统计调度启动失败:', e.message); }
   });
 }
 

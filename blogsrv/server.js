@@ -257,7 +257,7 @@ function webmanifest() {
    Node 抛 ERR_INVALID_CHAR → 500。把非 ASCII 按 UTF-8 百分号编码；已是 %XX 的
    不动（不会二次编码），空格/CR/LF 也一并编码（顺带挡头注入）。 */
 function asciiLoc(u) {
-  return String(u == null ? '' : u).replace(/[^\x21-\x7e]/gu, (c) => encodeURIComponent(c));
+  return require('./lib/edge-guard').asciiLoc(u);
 }
 
 function redirect(res, to, code) {
@@ -1635,61 +1635,16 @@ function postJson(target, body, headers) {
 }
 
 
-function localSession(req) {
-  try {
-    const db = LA.db();
-    const u = LA.userOf(db, req.headers.cookie || '');
-    // S0-3：滑动续期——剩余不足 6 天时续满 7 天，并顺手重发 Cookie（≤1 小时一次）
-    if (u) {
-      try {
-        const t = LA.slideSession(db, req.headers.cookie || '');
-        if (t) {
-          const r0 = require('./lib/req-ctx').currentRes();
-          if (r0 && !r0.headersSent) r0.setHeader('Set-Cookie', LA.cookieHeader(t, cookieDomain()));
-        }
-      } catch (e) {  }
-    }
-    return u;
-  } catch (e) { return null; }
-}
+// C3：会话解析、请求级 memo 与滑动续期写回统一收口到 lib/session.js
+const SESSION = require('./lib/session');
+SESSION.init({
+  AUTH_LOCAL, ACCOUNTD, LA, http, https, cookieDomain,
+  getSessionPath: () => sessionPath,
+  probeSessionPath,
+  applyRoster: u => require('./lib/admin-roster').apply(u),
+});
 
-
-async function session(req) {
-  return require('./lib/admin-roster').apply(await sessionRaw(req));
-}
-
-function sessionRaw(req) {
-  if (AUTH_LOCAL) return Promise.resolve(localSession(req));
-  return new Promise(resolve => {
-    const cookie = req.headers.cookie || '';
-    if (!cookie) return resolve(null);
-
-    if (sessionPath) {
-      const u = new URL(ACCOUNTD + sessionPath);
-      const mod = u.protocol === 'https:' ? https : http;
-      const r = mod.request({
-        method: 'GET', hostname: u.hostname, port: u.port || (u.protocol === 'https:' ? 443 : 80),
-        path: u.pathname + u.search,
-        headers: { cookie, accept: 'application/json' }, timeout: 800,
-      }, res => {
-        let d = '';
-        res.on('data', c => { d += c; });
-        res.on('end', () => {
-          try {
-            const j = JSON.parse(d);
-            resolve(j && j.loggedIn ? j.user : null);
-          } catch (e) { resolve(null); }
-        });
-      });
-      r.on('timeout', () => { r.destroy(); resolve(null); });
-      r.on('error', () => resolve(null));
-      r.end();
-      return;
-    }
-
-    probeSessionPath(cookie).then(j => resolve(j && j.loggedIn ? j.user : null));
-  });
-}
+function session(req) { return SESSION.get(req); }
 
 
 

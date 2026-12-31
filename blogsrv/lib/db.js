@@ -2,6 +2,7 @@
 
 const { DatabaseSync } = require('node:sqlite');
 const path = require('path');
+const S = require('./sqlite-seam');
 
 const DB_FILE = process.env.CONTENT_DB || path.join(__dirname, '..', 'data', 'content.db');
 const PER_PAGE = 10;          
@@ -9,31 +10,17 @@ const DEFAULT_LANG = 'zh';
 
 let db = null;
 
-// P0-1 语句缓存：原先 531 处 .prepare() 每次请求都重新编译 SQL。
-// 这里按 SQL 文本缓存 StatementSync，所有走 db.js 的查询直接复用。
-const _stmts = new Map();
+// P0-1 语句缓存：统一走 sqlite-seam（shared/sqlite-seam.js 分发副本），
+// 主连接 open() 的 prepare 已包有界 LRU，本函数保持原有签名兼容性。
 const STMT_MAX = Math.max(100, Number(process.env.DB_STMT_MAX) || 600);
 
-function stmt(sql) {
-  let s = _stmts.get(sql);
-  if (s) return s;
-  s = open().prepare(sql);
-  if (_stmts.size >= STMT_MAX) _stmts.delete(_stmts.keys().next().value);
-  _stmts.set(sql, s);
-  return s;
-}
+function stmt(sql) { return open().prepare(sql); }
 
 function open(file) {
   if (db) return db;
   db = new DatabaseSync(file || DB_FILE, { readOnly: true });
-  try { db.exec('PRAGMA busy_timeout = 4000'); } catch (e) {  }
-  try { db.exec('PRAGMA query_only = ON'); } catch (e) {  }
-  try { db.exec('PRAGMA cache_size = -16000'); } catch (e) {  }
-  try { db.exec('PRAGMA temp_store = MEMORY'); } catch (e) {  }
-  try {
-    const mb = Math.max(0, Number(process.env.DB_MMAP_MB) || 64);
-    db.exec('PRAGMA mmap_size = ' + (mb * 1024 * 1024));
-  } catch (e) {  }
+  S.tuneRead(db, { busyTimeout: 4000, mmapMb: Math.max(0, Number(process.env.DB_MMAP_MB) || 64) });
+  S.wrapPrepare(db, { max: STMT_MAX });
   return db;
 }
 
@@ -63,14 +50,11 @@ function upgrade() {
   let w = null;
   try {
     w = new DatabaseSync(DB_FILE);
-    w.exec('PRAGMA busy_timeout = 5000');
+    S.tuneWrite(w, { busyTimeout: 5000, foreignKeys: false });
     try {
-      const m = w.prepare('PRAGMA journal_mode = WAL').get();
+      const m = w.prepare('PRAGMA journal_mode').get();
       out.wal = String((m && (m.journal_mode || Object.values(m)[0])) || '').toLowerCase() === 'wal';
     } catch (e) { out.walErr = e.message; }
-    for (const p of ['PRAGMA synchronous = NORMAL', 'PRAGMA temp_store = MEMORY', 'PRAGMA cache_size = -16000']) {
-      try { w.exec(p); } catch (e) {  }
-    }
     for (const sql of [
       'CREATE INDEX IF NOT EXISTS idx_contents_pub ON contents(type, status, published_at DESC, id DESC) WHERE deleted_at IS NULL',
       'CREATE INDEX IF NOT EXISTS idx_poly_lang_status ON poly_contents(lang, status)',
@@ -103,6 +87,8 @@ function upgrade() {
     out.ok = true;
   } catch (e) { out.err = e.message; }
   finally { try { if (w) w.close(); } catch (e) {  } }
+  // schema 可能已变（索引/列），清掉主连接已编译语句
+  if (db && db.__stmtCache) db.__stmtCache.clear();
   return out;
 }
 
@@ -118,6 +104,7 @@ function reload() {
   if (typeof _navCache !== 'undefined') { _navCache = null; _navAt = 0; }
   // 配置/内容一变，匿名页面缓存立刻失效（P2-1）
   try { require('./page-cache').clear(); } catch (e) {  }
+  if (db && db.__stmtCache) db.__stmtCache.clear();
 }
 
 

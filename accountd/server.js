@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 
+const G = require('./lib/edge-guard');
 const { openDb } = require('./lib/db');
 const P = require('./lib/pass');
 const ADMINAPI = require('./lib/channel-api');
@@ -90,21 +91,16 @@ function parseCookies(req) {
   return out;
 }
 
-function clientIp(req) {
-  const cf = req.headers['cf-connecting-ip'];
-  if (cf) return String(cf).trim();
-  const xr = req.headers['x-real-ip'];
-  if (xr) return String(xr).trim();
-  const xf = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  if (xf) return xf;
-  return (req.socket && req.socket.remoteAddress) || '';
-}
-
-function isHttps(req) {
-  const p = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
-  if (p) return p === 'https';
-  return !!(req.socket && req.socket.encrypted);
-}
+// 真实客户端 IP / HTTPS 判定收口到 edge-guard：只信任来自本机/内网反代的转发头，
+// 外网直连忽略伪造的 CF-Connecting-IP / X-Real-IP / XFF / X-Forwarded-Proto。
+const EDGE_OPTS = {
+  trustForwarded: true,
+  ownHost: (() => { try { return new URL(PUBLIC_ORIGIN).hostname.toLowerCase(); } catch (e) { return ''; } })(),
+  backHosts: [HOST, 'accountd'],
+  extraHosts: [HOST, 'accountd'],
+};
+function clientIp(req) { return G.clientIp(req, EDGE_OPTS); }
+function isHttps(req) { return G.isHttps(req, EDGE_OPTS); }
 
 
 function cookieDomainFor(req) {
@@ -927,6 +923,24 @@ route('GET', '/api/admin/stats', (req, res) => {
 });
 
 
+// C1 入口防务：CORS 预检与实际响应共用同一白名单；限流只挂外部 admin-api
+// （/api 由博客/论坛/统计容器内部调用，来源 IP 会折叠成容器 IP，按 IP 限流会误杀）。
+const CORS_OPTS = {
+  allowedOrigins: [
+    '.' + (EDGE_OPTS.ownHost || 'laolv.org'),
+    ...SSO_ORIGINS.map(s => { try { return new URL(s).hostname.toLowerCase(); } catch (e) { return ''; } }).filter(Boolean),
+    '127.0.0.1', 'localhost',
+  ],
+  allowCredentials: true,
+};
+const ACCOUNT_GATE = G.createRateGate({
+  enabled: String(process.env.RATE_GATE || '1') !== '0',
+  rules: [
+    { id: 'admin-login', methods: ['POST'], re: /^\/admin-api\/(?:login|auth)/, limit: 20, win: 10 * 60e3 },
+    { id: 'admin-api',   methods: ['GET','POST','PATCH','DELETE'], re: /^\/admin-api\//, limit: 300, win: 10 * 60e3 },
+  ],
+});
+
 const server = http.createServer(async (req, res) => {
   req._res = res; // 会话滑动续期需要写 Set-Cookie
   let pathname = '/';
@@ -937,16 +951,32 @@ const server = http.createServer(async (req, res) => {
     return json(res, 400, { ok: false, err: 'bad url' });
   }
 
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': req.headers.origin || '*',
-      'Access-Control-Allow-Credentials': 'true',
-      'Access-Control-Allow-Methods': 'GET,POST,PATCH,DELETE,OPTIONS',
-      'Access-Control-Allow-Headers': 'content-type',
-      'Access-Control-Max-Age': '86400',
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'");
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+
+  // Host 白名单：伪造 Host 直接 421，不进入业务逻辑
+  if (!G.hostAllowed(req.headers.host, EDGE_OPTS)) {
+    return json(res, 421, { ok: false, err: 'misdirected request' });
+  }
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+
+  try {
+    const rg = ACCOUNT_GATE.check(req, pathname, clientIp(req));
+    if (rg) return json(res, 429, { ok: false, err: '操作太频繁，请稍后再试' }, {
+      'Retry-After': String(rg.retryAfter), 'Cache-Control': 'no-store',
     });
+  } catch (e) { console.error('[rate-gate]', e && e.message); }
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, G.corsHeaders(req, CORS_OPTS, true));
     return res.end();
   }
+
+  const cors = G.corsHeaders(req, CORS_OPTS, false);
+  for (const k of Object.keys(cors)) res.setHeader(k, cors[k]);
 
   if (pathname.startsWith('/account-api/')) pathname = '/api' + pathname.slice('/account-api'.length);
 
@@ -973,18 +1003,6 @@ const server = http.createServer(async (req, res) => {
 
   const m = match(req.method, pathname);
   if (!m) return json(res, 404, { ok: false, err: '接口不存在' });
-
-  const origin = req.headers.origin;
-  if (origin) {
-    try {
-      const oh = new URL(origin).hostname;
-      if (oh === 'laolv.org' || oh.endsWith('.laolv.org') || oh === '127.0.0.1' || oh === 'localhost') {
-        res.setHeader('Access-Control-Allow-Origin', origin);
-        res.setHeader('Access-Control-Allow-Credentials', 'true');
-        res.setHeader('Vary', 'Origin');
-      }
-    } catch (e) {  }
-  }
 
   Promise.resolve()
     .then(() => m.handler(req, res, m.params))

@@ -12,9 +12,8 @@ function ready() {
 }
 
 function clientIp(req) {
-  const xff = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  const raw = req.headers['cf-connecting-ip'] || req.headers['x-real-ip'] || xff || (req.socket && req.socket.remoteAddress) || '';
-  return String(raw).replace(/^::ffff:/, '').slice(0, 60);
+  return String(require('./edge-guard').clientIp(req, { trustForwarded: true, cfFirst: true }))
+    .replace(/^::ffff:/, '').slice(0, 60);
 }
 
 function digest(ip, salt, day) {

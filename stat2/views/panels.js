@@ -1913,8 +1913,162 @@ function gaImport(db, site, w, q, ctx) {
       '<p class="ms-note">' + esc(__('同一个文件导两次不会翻倍（覆盖语义，不是累加）；报告里的「总计」行会被跳过，不会当成某一天。')) + '</p>');
 }
 
+
+function fmtBytes(n) {
+  const v = Number(n) || 0;
+  if (v >= 1024 * 1024 * 1024) return (v / 1073741824).toFixed(2) + ' GB';
+  if (v >= 1024 * 1024) return (v / 1048576).toFixed(1) + ' MB';
+  if (v >= 1024) return (v / 1024).toFixed(1) + ' KB';
+  return v + ' B';
+}
+
+function downloads(db, site, w, q, ctx) {
+  const DL = require('../lib/downloads');
+  const T = require('../lib/time');
+  const s = DL.stats(db, site, w, q || {});
+  const qq = q || {};
+  const canWrite = !!(ctx && (ctx.role === 'owner' || ctx.role === 'admin'));
+  let cfg = { enabled: false, zone: '', tokenFile: '', targets: [], exts: [], backfillDays: 31 };
+  try { cfg = DL.getConfig(db, site); } catch (e) { }
+  let tok = { ok: false, from: '' };
+  try { tok = DL.tokenStatus(cfg); } catch (e) { }
+  const msg = qq.m ? String(qq.m) : '';
+  const msgBar = msg ? '<div class="ms-alert"><b>' + esc(__('下载统计')) + '</b> ' + esc(msg) + '</div>' : '';
+  const delta = (cur, prev) => {
+    cur = Number(cur) || 0; prev = Number(prev) || 0;
+    if (!prev) return cur ? __('新增') : '-';
+    const r = (cur - prev) / prev;
+    return (r >= 0 ? '+' : '') + (r * 100).toFixed(1) + '%';
+  };
+  const hrefFor = (product) => {
+    const p = new URLSearchParams();
+    p.set('p', 'downloads');
+    if (qq.from && qq.to) { p.set('from', qq.from); p.set('to', qq.to); }
+    else p.set('r', qq.r || qq.range || 'today');
+    p.set('site', site.id);
+    if (product) p.set('product', product);
+    return '/admin?' + p.toString();
+  };
+  const tableHtml = (head, rows, foot) => {
+    if (!rows.length) return '<p class="ms-note" style="margin:6px 0 0">' + esc(__('这个区间还没有下载数据')) + '</p>';
+    return '<table class="ms-t"><thead><tr>' + head.map(h => '<th' + (h.num ? ' class="num"' : '') + '>' + esc(h.t) + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.join('') + '</tbody>' + (foot ? '<tfoot><tr>' + foot + '</tr></tfoot>' : '') + '</table>';
+  };
+
+  const chips = '<a class="ms-qbtn' + (!s.product ? ' on' : '') + '" style="text-decoration:none" href="' + esc(hrefFor('')) + '">' + esc(__('全部产品')) + '</a>' +
+    s.products.map(p => '<a class="ms-qbtn' + (s.product === p.product ? ' on' : '') + '" style="text-decoration:none" href="' + esc(hrefFor(p.product)) + '">' + esc(p.product) + '</a>').join('');
+  const filter = '<div class="ms-filters"><div class="ms-filters-row"><span class="ms-quick">' + chips + '</span>' +
+    '<span class="ms-note" style="margin:0 0 0 auto">' + esc(__('按站点时区的自然日汇总')) + ' · ' + esc(s.from === s.to ? s.from : s.from + ' ~ ' + s.to) + '</span></div></div>';
+
+  const kpi = H.kpis([
+    [__('完整下载'), fmt(s.c200), __('较上期') + ' ' + delta(s.c200, s.prev.c200)],
+    [__('分段请求'), fmt(s.c206), __('较上期') + ' ' + delta(s.c206, s.prev.c206)],
+    [__('成功请求合计'), fmt(s.calls), __('较上期') + ' ' + delta(s.calls, s.prev.calls)],
+    [__('下载流量'), fmtBytes(s.bytes), __('较上期') + ' ' + delta(s.bytes, s.prev.bytes)],
+    [__('下载文件数'), fmt(s.files), ''],
+  ]);
+
+  const labels = s.byDay.map(d => d.day.slice(5));
+  const chartHtml = H.chart('cvDlTrend', {
+    kind: 'line', labels,
+    series: [
+      { name: __('完整下载'), values: s.byDay.map(d => d.c200), color: '#1690ff' },
+      { name: __('分段请求'), values: s.byDay.map(d => d.c206), color: '#7a5af8' },
+    ],
+    height: 240, legend: true,
+    emptyText: __('还没有任何下载数据'),
+  });
+
+  const sumRow = (c200, c206, calls, bytes, files) => '<td class="ms-sum-l">' + esc(__('合计')) + '</td>' +
+    '<td class="num ms-sum">' + fmt(c200) + '</td><td class="num ms-sum">' + fmt(c206) + '</td>' +
+    '<td class="num ms-sum">' + fmt(calls) + '</td><td class="num ms-sum">' + esc(fmtBytes(bytes)) + '</td>' +
+    (files === undefined ? '' : '<td class="num ms-sum">' + fmt(files) + '</td>');
+
+  const prodTotal = s.byProduct.reduce((a, r) => a + (Number(r.c200) || 0), 0);
+  const prodRows = s.byProduct.map(r =>
+    '<tr><td><b>' + esc(r.product) + '</b></td><td class="num">' + fmt(r.c200) + '</td>' +
+    '<td class="num">' + fmt(r.c206) + '</td><td class="num">' + esc(fmtBytes(r.bytes)) + '</td>' +
+    '<td class="num">' + fmt(r.versions) + '</td><td>' + bar(r.c200, prodTotal) + '</td></tr>');
+  const prodTable = tableHtml([{ t: __('产品') }, { t: __('完整下载'), num: 1 }, { t: __('分段'), num: 1 }, { t: __('下载流量'), num: 1 }, { t: __('版本数'), num: 1 }, { t: __('占比') }],
+    prodRows, sumRow(s.c200, s.c206, s.calls, s.bytes, undefined));
+
+  const verRows = s.byVersion.map(r =>
+    '<tr><td>' + esc(r.product) + '</td><td>' + esc(r.platform || '-') + '</td><td><code>' + esc(r.version || '-') + '</code></td>' +
+    '<td class="num">' + fmt(r.c200) + '</td><td class="num">' + fmt(r.c206) + '</td>' +
+    '<td class="num">' + fmt(r.calls) + '</td><td class="num">' + esc(fmtBytes(r.bytes)) + '</td></tr>');
+  const verTable = tableHtml([{ t: __('产品') }, { t: __('平台') }, { t: __('版本') }, { t: __('完整下载'), num: 1 }, { t: __('分段'), num: 1 }, { t: __('请求合计'), num: 1 }, { t: __('下载流量'), num: 1 }], verRows, '');
+
+  const fileRows = s.byFile.map(r =>
+    '<tr><td>' + esc(r.product) + '</td><td>' + esc(r.platform || '-') + '</td><td><code>' + esc(r.version || '-') + '</code></td>' +
+    '<td>' + esc(r.file || '') + '</td><td style="word-break:break-all"><span class="ms-note" style="margin:0">' + esc(r.host + r.path) + '</span></td>' +
+    '<td class="num">' + fmt(r.c200) + '</td><td class="num">' + fmt(r.c206) + '</td><td class="num">' + esc(fmtBytes(r.bytes)) + '</td></tr>');
+  const fileTable = tableHtml([{ t: __('产品') }, { t: __('平台') }, { t: __('版本') }, { t: __('文件') }, { t: __('路径') }, { t: __('完整下载'), num: 1 }, { t: __('分段'), num: 1 }, { t: __('下载流量'), num: 1 }], fileRows, '');
+
+  const dayRows = [];
+  for (let i = s.byDay.length - 1; i >= 0; i--) {
+    const d = s.byDay[i];
+    const pd = i > 0 ? s.byDay[i - 1] : null;
+    dayRows.push('<tr><td>' + esc(d.day) + '</td><td class="num">' + fmt(d.c200) + '</td><td class="num">' + fmt(d.c206) + '</td>' +
+      '<td class="num">' + fmt(d.calls) + '</td><td class="num">' + esc(fmtBytes(d.bytes)) + '</td>' +
+      '<td class="num">' + esc(pd ? delta(d.c200, pd.c200) : '-') + '</td></tr>');
+  }
+  const dayTable = tableHtml([{ t: __('日期') }, { t: __('完整下载'), num: 1 }, { t: __('分段'), num: 1 }, { t: __('请求合计'), num: 1 }, { t: __('下载流量'), num: 1 }, { t: __('较前一天'), num: 1 }],
+    dayRows, sumRow(s.c200, s.c206, s.calls, s.bytes, undefined));
+
+  const sy = s.sync || {};
+  const stText = sy.status === 'ok' ? __('同步完成') : sy.status === 'error' ? __('同步失败')
+    : sy.status === 'running' ? __('正在同步') : __('还没有同步过');
+  const stCls = sy.status === 'ok' ? 'new' : sy.status === 'error' ? 'bot' : 'old';
+  const tsStr = (t) => t ? T.fmtDT(Number(t), site.tz_offset | 0) : '-';
+  const syncHtml = '<table class="ms-t">' +
+    '<tr><td style="width:170px">' + esc(__('状态')) + '</td><td><span class="ms-tag ' + stCls + '">' + esc(stText) + '</span> ' + esc(sy.message || '') + '</td></tr>' +
+    '<tr><td>' + esc(__('最近同步')) + '</td><td>' + esc(tsStr(sy.last_ok_at)) + '</td></tr>' +
+    '<tr><td>' + esc(__('数据范围')) + '</td><td>' + esc(s.span.min ? s.span.min + ' ~ ' + s.span.max : '-') + '</td></tr>' +
+    '<tr><td>' + esc(__('覆盖天数')) + '</td><td>' + fmt(s.span.days) + ' ' + esc(__('天')) + (s.span.calls ? ' · ' + esc(__('累计成功请求')) + ' ' + fmt(s.span.calls) : '') + '</td></tr>' +
+    '</table>';
+  const rangeHidden = '<input type="hidden" name="r" value="' + esc(qq.r || qq.range || 'today') + '">';
+  const syncForm = canWrite
+    ? '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:12px">' +
+      '<form method="post" action="/api/downloads/sync" style="margin:0;display:inline">' +
+      '<input type="hidden" name="site" value="' + esc(site.id) + '"><input type="hidden" name="mode" value="recent">' + rangeHidden +
+      '<button class="ms-seg" type="submit" style="padding:7px 14px">' + esc(__('立即同步（近 2 天）')) + '</button></form>' +
+      '<form method="post" action="/api/downloads/sync" style="margin:0;display:inline">' +
+      '<input type="hidden" name="site" value="' + esc(site.id) + '"><input type="hidden" name="mode" value="backfill">' + rangeHidden +
+      '<button class="ms-seg" type="submit" style="padding:7px 14px">' + esc(__('回补最近 31 天')) + '</button></form>' +
+      '<span class="ms-note" style="margin:0">' + esc(__('自动同步：每 30 分钟刷新近 2 天，每日 04:32 重算近 3 天')) + '</span></div>'
+    : '<p class="ms-note" style="margin-top:10px">' + esc(__('只有站点所有者可以手动同步或改配置')) + '</p>';
+
+  const cfgCard = canWrite ? card(__('插件配置'),
+    '<form method="post" action="/api/downloads/config" style="margin:0">' +
+    '<input type="hidden" name="site" value="' + esc(site.id) + '">' + rangeHidden +
+    '<label style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input type="checkbox" name="enabled" value="1"' + (cfg.enabled ? ' checked' : '') + '> <b>' + esc(__('启用下载统计')) + '</b></label>' +
+    '<div style="display:grid;gap:10px;max-width:760px">' +
+    '<label>' + esc(__('追踪域名与路径（每行一个：域名 路径前缀）')) + '<textarea name="targets" rows="3" class="ms-in" style="width:100%;box-sizing:border-box;font-family:ui-monospace,monospace">' +
+      esc((cfg.targets || []).map(t => t.host + ' ' + t.prefix).join('\n')) + '</textarea></label>' +
+    '<label>' + esc(__('识别为下载的扩展名（逗号分隔）')) + '<input name="exts" class="ms-in" style="width:100%;box-sizing:border-box" value="' + esc((cfg.exts || []).join(',')) + '"></label>' +
+    '<label>' + esc(__('Cloudflare Zone ID')) + '<input name="zone" class="ms-in" style="width:100%;box-sizing:border-box" value="' + esc(cfg.zone || '') + '"></label>' +
+    '<label>' + esc(__('回补天数')) + ' <input name="backfillDays" class="ms-in" style="width:90px" value="' + esc(String(cfg.backfillDays || 31)) + '"></label>' +
+    '<div class="ms-note" style="margin:0">' + esc(__('Cloudflare API 令牌')) + '：' + (tok.ok ? '<span class="ms-tag new">' + esc(__('已配置')) + '</span> ' : '<span class="ms-tag bot">' + esc(__('未配置')) + '</span> ') + '<code>' + esc(tok.from || '-') + '</code></div>' +
+    '<div><button class="ms-seg" type="submit" style="padding:7px 16px">' + esc(__('保存配置')) + '</button></div>' +
+    '</div></form>') : '';
+
+  const notes = '<p class="ms-note" style="margin-top:0">' + esc(__('数据每天自动从 Cloudflare 边缘日志读取并写入本站数据库，历史永久保留（Cloudflare 原始日志只留约 31 天）。')) + '</p>' +
+    '<p class="ms-note"><b>' + esc(__('口径')) + '</b>：' + esc(__('完整下载 = HTTP 200 的安装包请求；分段请求 = HTTP 206（断点续传、多线程下载会拆成多次请求，一次下载可能对应多条 206）；下载流量按边缘响应字节数汇总。')) + '</p>' +
+    '<p class="ms-note">' + esc(__('只统计扩展名属于安装包/压缩包的 GET 请求，自动排除 registry.json、签名、配置文本等非下载文件。')) + '</p>';
+
+  return h1(__('下载统计'), __('安装包下载量 · 每日自动读取日志同步')) + msgBar + filter + kpi +
+    card(__('每日下载趋势'), chartHtml) +
+    '<div class="ms-row ms-row-wide">' + card(__('按产品'), prodTable) + card(__('按版本'), verTable) + '</div>' +
+    card(__('按文件'), fileTable) +
+    card(__('按日'), dayTable) +
+    card(__('数据同步'), syncHtml + syncForm) +
+    cfgCard +
+    card(__('数据来源与口径'), notes);
+}
+
 const MAP = {
   overview, realtime, visits,
+  downloads,
   'ga-import': gaImport,
   trend, weekmonth,
   'src-overview': srcOverview, 'src-detail': srcDetail, 'src-search': srcSearch,
@@ -1944,6 +2098,7 @@ const PANEL_PARTS = {
   'aud-isp': ['audience'], 'aud-ip': ['audience'],
   'utm-analysis': ['audience'], 'utm-setup': [],
   heatmap: ['pages'], record: [], events: [],
+  downloads: [],
   'ga-import': [],
   bots: ['bots'], config: [],
 };

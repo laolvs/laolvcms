@@ -221,3 +221,21 @@ docs/                设计与重做文档
 | 数据位置 | 别人服务器 | **自己的机器，可 SQL 直查** |
 | 功能开关 | 改页面参数 | **后台勾选，客户代码不动** |
 | 接入代码 | 版本升级可能要换 | **永久不变** |
+
+---
+
+## 下载统计插件（lib/downloads.js）
+
+后台侧栏「下载统计」（`/admin?p=downloads&site=...`）统计安装包/压缩包下载：
+
+- 按站点开通：白名单 `ENABLED_DOMAINS`（`lib/downloads.js`，当前只有 `liulanqi.com`）里的站点才启用。
+  其它站点侧栏不显示「下载统计」，直接访问 `p=downloads` 会 302 回概况，`/panel?p=downloads` 返回 404，
+  `POST /api/downloads/sync`、`POST /api/downloads/config` 返回 403；调度器也跳过。要新增站点把域名加进 `ENABLED_DOMAINS` 即可。
+
+- 数据源：Cloudflare 边缘日志 GraphQL（`httpRequestsAdaptiveGroups`，按小时取回后归到站点本地时区的自然日），
+  只统计 GET 请求里扩展名属于 `.exe/.zip/.apk/.dmg/...` 的路径，状态码分 200（完整下载）与 206（分段/断点续传请求）。
+- 存储：`plugin_downloads_hourly`（按小时明细，永久保留）、`plugin_downloads_sync`（同步状态）、`plugin_downloads_config`（追踪目标与扩展名）。
+  同一天重复同步是覆盖写入（删除该天再插入），不会重复累加。
+- 调度：启动后自动回补最近 31 天（`backfill_ok` 记录，未成功会重试）；之后每 30 分钟刷新近 2 天，每日 04:32 重算近 3 天。
+- 令牌：`DOWNLOADS_CF_TOKEN` 环境变量，或容器内 `/app/data/downloads-cf-token`（宿主机 `data/downloads-cf-token`，权限 600，属主 1000）。
+- 手动操作：面板内「立即同步（近 2 天）」「回补最近 31 天」；接口 `POST /api/downloads/sync` 与 `POST /api/downloads/config`（仅站点所有者，表单或 JSON）。

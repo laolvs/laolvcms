@@ -121,17 +121,44 @@ const ck = r => (r.headers['set-cookie'] || [''])[0].split(';')[0];
   const html = page.raw;
 
   
+  // 一级模块数：对齐 51.la V6 的 13 组 + 我们的「配置」= 14，再加「下载统计」插件 = 15
   const topLevel = MENU.filter(m => m.p || m.items).length;
-  assert.strictEqual(topLevel, 14, `一级模块应 14 个（对齐 51.la 的 13 组 + 配置）, 实际 ${topLevel}`);
-  
+  assert.strictEqual(topLevel, 15, `一级模块应 15 个（51.la 的 13 组 + 配置 + 下载统计插件）, 实际 ${topLevel}`);
   for (const must of ['流量分析', '来路分析', '内容分析', '吸引力分析', '访问者信息', '渠道追踪', '用户行为分析']) {
     assert.ok(MENU.some(m => m.t === must), `缺少目标站一级菜单「${must}」`);
   }
+  // 下载统计是按站点开通的插件：example.com 不在白名单，菜单里不能出现它
   for (const m of MENU) {
+    if (m.p === 'downloads') {
+      assert.ok(!html.includes('data-p="downloads"'), '未开通下载统计的站点不应显示下载统计菜单');
+      continue;
+    }
     if (m.p) assert.ok(html.includes(`data-p="${m.p}"`), `缺少菜单 ${m.p}`);
     else for (const [p2] of m.items) assert.ok(html.includes(`data-p="${p2}"`), `缺少二级菜单 ${p2}`);
   }
-  ok(`菜单: 10 个一级模块 / ${MENU.reduce((a, m) => a + (m.items ? m.items.length : 1), 0)} 个面板全部渲染`);
+  ok(`菜单: 14 个一级模块（下载统计按站点开通，此站隐藏）/ ${MENU.reduce((a, m) => a + (m.items ? m.items.length : 1), 0)} 个面板注册齐全`);
+
+  // ── 3b. 下载统计插件按站点开通 ──
+  {
+    const d0 = await req('GET', `/admin?p=downloads&r=30&site=${siteId}`, null, { cookie });
+    assert.strictEqual(d0.code, 302, '未开通站点访问下载统计应 302 回概况');
+    assert.ok((d0.headers.location || '').includes('p=overview'), `应跳回概况，实际 ${d0.headers.location}`);
+    const d1 = await req('GET', `/panel?p=downloads&r=30&site=${siteId}`, null, { cookie });
+    assert.strictEqual(d1.code, 404, '未开通站点的 /panel 片段也应拒绝');
+    const d2 = await req('POST', '/api/downloads/sync', { site: siteId, mode: 'recent' }, { cookie });
+    assert.strictEqual(d2.code, 403, '未开通站点不能同步下载统计');
+    const d3 = await req('POST', '/api/downloads/config', { site: siteId, enabled: true }, { cookie });
+    assert.strictEqual(d3.code, 403, '未开通站点不能改下载统计配置');
+
+    const lq = await req('POST', '/api/sites', { domain: 'liulanqi.com', name: 'liulanqi' }, { cookie });
+    assert.strictEqual(lq.code, 200, `建 liulanqi.com 站点失败: ${lq.raw.slice(0, 120)}`);
+    const lqId = lq.json.id;
+    const lp = await req('GET', `/admin?p=downloads&r=30&site=${lqId}`, null, { cookie });
+    assert.strictEqual(lp.code, 200, `开通站点下载统计面板应 200，实际 ${lp.code}`);
+    assert.ok(lp.raw.includes('data-p="downloads"'), '开通站点菜单应出现下载统计');
+    assert.ok(lp.raw.includes('cvDlTrend'), '面板应渲染下载趋势图');
+    ok('下载统计插件: 未开通站点隐藏菜单并拒绝访问；liulanqi.com 开通后菜单与面板正常');
+  }
 
   
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map(m => m[1]);

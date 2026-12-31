@@ -96,55 +96,62 @@ function passwordPolicy(pw, username) {
   return '';
 }
 
+// C4：同步/异步共用同一套认证判据与就地升级逻辑，只注入 compare/hash 实现。
+function authUserOf(db, username) {
+  ensure(db);
+  const un = String(username || '').trim();
+  return db.prepare('SELECT * FROM users WHERE username=? OR email=? LIMIT 1').get(un, un.toLowerCase());
+}
+
+function authPrepare(u) {
+  if (!u) return { missing: true };
+  if (String(u.status || '') !== 'active' && String(u.status || '') !== '') return null;
+  const hash = String(u.password || '');
+  if (!/^\$2[aby]\$\d{2}\$/.test(hash) || hash.length < 55) return null;
+  let upgrade = false;
+  try { upgrade = bcrypt.getRounds(hash) < PW_COST; } catch (e) {  }
+  return { u, hash, upgrade };
+}
+
 function verify(db, username, password) {
   ensure(db);
-  const u = db.prepare('SELECT * FROM users WHERE username=? OR email=? LIMIT 1')
-    .get(String(username || '').trim(), String(username || '').trim().toLowerCase());
-  if (!u) {
-    // 时序拉平：不存在的账号也做一次同成本比较
+  const p = authPrepare(authUserOf(db, username));
+  if (!p) return null;
+  if (p.missing) {
     try { bcrypt.compareSync(String(password || ''), DUMMY_HASH); } catch (e) {  }
     return null;
   }
-  if (String(u.status || '') !== 'active' && String(u.status || '') !== '') return null;
-  const hash = String(u.password || '');
-  
-  if (!/^\$2[aby]\$\d{2}\$/.test(hash) || hash.length < 55) return null;
   let ok = false;
-  try { ok = bcrypt.compareSync(String(password || ''), hash); } catch (e) { ok = false; }
+  try { ok = bcrypt.compareSync(String(password || ''), p.hash); } catch (e) { ok = false; }
   if (!ok) return null;
-  // cost 低于目标值：登录成功时就地重算升级（不打断登录）
-  try {
-    if (bcrypt.getRounds(hash) < PW_COST) {
+  if (p.upgrade) {
+    try {
       const nh = bcrypt.hashSync(String(password || ''), PW_COST);
-      db.prepare('UPDATE users SET password=?, updated_at=? WHERE id=?').run(nh, nowIso(), Number(u.id));
-    }
-  } catch (e) {  }
-  return u;
+      db.prepare('UPDATE users SET password=?, updated_at=? WHERE id=?').run(nh, nowIso(), Number(p.u.id));
+    } catch (e) {  }
+  }
+  return p.u;
 }
 
-
-// P1-1：异步版（线程池里做 bcrypt，登录尖峰不再阻塞事件循环）
+// P1-1 / C4：线程池里做 bcrypt，登录尖峰不再阻塞事件循环
 async function verifyAsync(db, username, password) {
   ensure(db);
-  const un = String(username || '').trim();
-  const u = db.prepare('SELECT * FROM users WHERE username=? OR email=? LIMIT 1').get(un, un.toLowerCase());
-  if (!u) {
+  const p = authPrepare(authUserOf(db, username));
+  if (!p) return null;
+  if (p.missing) {
     try { await PW.compare(String(password || ''), DUMMY_HASH); } catch (e) {  }
     return null;
   }
-  if (String(u.status || '') !== 'active' && String(u.status || '') !== '') return null;
-  const hash = String(u.password || '');
-  if (!/^\$2[aby]\$\d{2}\$/.test(hash) || hash.length < 55) return null;
   let ok = false;
-  try { ok = await PW.compare(String(password || ''), hash); } catch (e) { ok = false; }
+  try { ok = await PW.compare(String(password || ''), p.hash); } catch (e) { ok = false; }
   if (!ok) return null;
-  try {
-    if (bcrypt.getRounds(hash) < PW_COST) {
+  if (p.upgrade) {
+    try {
       const nh = await PW.hash(String(password || ''), PW_COST);
-      db.prepare('UPDATE users SET password=?, updated_at=? WHERE id=?').run(nh, nowIso(), Number(u.id));
-    }
-  } catch (e) {  }
-  return u;
+      db.prepare('UPDATE users SET password=?, updated_at=? WHERE id=?').run(nh, nowIso(), Number(p.u.id));
+    } catch (e) {  }
+  }
+  return p.u;
 }
 
 
@@ -185,7 +192,7 @@ function userOf(db, cookieHeader) {
 }
 
 
-function register(db, username, password, email, nickname) {
+function registerValidate(db, username, password, email) {
   ensure(db);
   const un = String(username || '').trim();
   const pw = String(password || '');
@@ -193,91 +200,78 @@ function register(db, username, password, email, nickname) {
   if (!/^[\w\u4e00-\u9fa5.-]+$/.test(un)) return { err: '账号只能用中英文、数字、下划线、点和短横线。' };
   const weak = passwordPolicy(pw, un);
   if (weak) return { err: weak };
-
-  const dup = db.prepare('SELECT id FROM users WHERE username=? LIMIT 1').get(un);
-  if (dup) return { err: '这个账号已经被用了。' };
+  if (db.prepare('SELECT id FROM users WHERE username=? LIMIT 1').get(un)) return { err: '这个账号已经被用了。' };
   const em = String(email || '').trim().toLowerCase();
   if (em) {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return { err: '邮箱格式不对。' };
-    const d2 = db.prepare('SELECT id FROM users WHERE lower(email)=? LIMIT 1').get(em);
-    if (d2) return { err: '这个邮箱已经注册过了。' };
+    if (db.prepare('SELECT id FROM users WHERE lower(email)=? LIMIT 1').get(em)) return { err: '这个邮箱已经注册过了。' };
   }
+  return { un, pw, em };
+}
 
-  const hash = bcrypt.hashSync(pw, PW_COST);
+function registerInsert(db, v, nickname, hash) {
   const t = nowIso();
-  
   const r = db.prepare(
     'INSERT INTO users(username,email,password,role,display_name,bio,avatar,website,last_login_ip,status,created_at,updated_at)'
     + ' VALUES(?,?,?,?,?,?,?,?,?,?,?,?)'
-  ).run(un, em, hash, 'subscriber', String(nickname || un).slice(0, 20),
+  ).run(v.un, v.em, hash, 'subscriber', String(nickname || v.un).slice(0, 20),
     '', '', '', '', 'active', t, t);
   return { id: Number(r.lastInsertRowid) };
 }
 
+function register(db, username, password, email, nickname) {
+  const v = registerValidate(db, username, password, email);
+  if (v.err) return v;
+  return registerInsert(db, v, nickname, bcrypt.hashSync(v.pw, PW_COST));
+}
 
-function changePassword(db, userId, oldPw, newPw) {
+
+function changePasswordValidate(db, userId, oldPw, newPw) {
   ensure(db);
   const u = db.prepare('SELECT password, username FROM users WHERE id=? LIMIT 1').get(Number(userId));
   if (!u) return { err: '账号不存在。' };
   const hash = String(u.password || '');
   if (!/^\$2[aby]\$\d{2}\$/.test(hash)) return { err: '这个账号没有本地密码，无法在此修改。' };
-  let ok = false;
-  try { ok = bcrypt.compareSync(String(oldPw || ''), hash); } catch (e) { ok = false; }
-  if (!ok) return { err: '原密码不对。' };
-  const weak = passwordPolicy(newPw, u.username || '');
-  if (weak) return { err: weak };
-  
+  return { u, hash, pw: String(newPw) };
+}
+
+function changePasswordCommit(db, userId, newHash) {
   db.prepare('UPDATE users SET password=?, must_change_pw=0, updated_at=? WHERE id=?')
-    .run(bcrypt.hashSync(String(newPw), PW_COST), nowIso(), Number(userId));
-  
+    .run(newHash, nowIso(), Number(userId));
   try { db.prepare('DELETE FROM sessions WHERE user_id=?').run(Number(userId)); } catch (e) {  }
   return {};
+}
+
+function changePassword(db, userId, oldPw, newPw) {
+  const v = changePasswordValidate(db, userId, oldPw, newPw);
+  if (v.err) return v;
+  let ok = false;
+  try { ok = bcrypt.compareSync(String(oldPw || ''), v.hash); } catch (e) { ok = false; }
+  if (!ok) return { err: '原密码不对。' };
+  const weak = passwordPolicy(v.pw, v.u.username || '');
+  if (weak) return { err: weak };
+  return changePasswordCommit(db, userId, bcrypt.hashSync(v.pw, PW_COST));
 }
 
 
 // ---- P1-1 异步版（server.js 调用） ----
 async function registerAsync(db, username, password, email, nickname) {
-  ensure(db);
-  const un = String(username || '').trim();
-  const pw = String(password || '');
-  if (un.length < 2 || un.length > 20) return { err: '账号要 2–20 个字符。' };
-  if (!/^[\w\u4e00-\u9fa5.-]+$/.test(un)) return { err: '账号只能用中英文、数字、下划线、点和短横线。' };
-  const weak = passwordPolicy(pw, un);
-  if (weak) return { err: weak };
-  const dup = db.prepare('SELECT id FROM users WHERE username=? LIMIT 1').get(un);
-  if (dup) return { err: '这个账号已经被用了。' };
-  const em = String(email || '').trim().toLowerCase();
-  if (em) {
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return { err: '邮箱格式不对。' };
-    const d2 = db.prepare('SELECT id FROM users WHERE lower(email)=? LIMIT 1').get(em);
-    if (d2) return { err: '这个邮箱已经注册过了。' };
-  }
-  const hash = await PW.hash(pw, PW_COST);
-  const t = nowIso();
-  const r = db.prepare(
-    'INSERT INTO users(username,email,password,role,display_name,bio,avatar,website,last_login_ip,status,created_at,updated_at)'
-    + ' VALUES(?,?,?,?,?,?,?,?,?,?,?,?)'
-  ).run(un, em, hash, 'subscriber', String(nickname || un).slice(0, 20),
-    '', '', '', '', 'active', t, t);
-  return { id: Number(r.lastInsertRowid) };
+  const v = registerValidate(db, username, password, email);
+  if (v.err) return v;
+  const hash = await PW.hash(v.pw, PW_COST);
+  return registerInsert(db, v, nickname, hash);
 }
 
 async function changePasswordAsync(db, userId, oldPw, newPw) {
-  ensure(db);
-  const u = db.prepare('SELECT password, username FROM users WHERE id=? LIMIT 1').get(Number(userId));
-  if (!u) return { err: '账号不存在。' };
-  const hash = String(u.password || '');
-  if (!/^\$2[aby]\$\d{2}\$/.test(hash)) return { err: '这个账号没有本地密码，无法在此修改。' };
+  const v = changePasswordValidate(db, userId, oldPw, newPw);
+  if (v.err) return v;
   let ok = false;
-  try { ok = await PW.compare(String(oldPw || ''), hash); } catch (e) { ok = false; }
+  try { ok = await PW.compare(String(oldPw || ''), v.hash); } catch (e) { ok = false; }
   if (!ok) return { err: '原密码不对。' };
-  const weak = passwordPolicy(newPw, u.username || '');
+  const weak = passwordPolicy(v.pw, v.u.username || '');
   if (weak) return { err: weak };
-  const nh = await PW.hash(String(newPw), PW_COST);
-  db.prepare('UPDATE users SET password=?, must_change_pw=0, updated_at=? WHERE id=?')
-    .run(nh, nowIso(), Number(userId));
-  try { db.prepare('DELETE FROM sessions WHERE user_id=?').run(Number(userId)); } catch (e) {  }
-  return {};
+  const nh = await PW.hash(v.pw, PW_COST);
+  return changePasswordCommit(db, userId, nh);
 }
 
 // 退出所有设备（当前会话也清掉；调用方随后清 Cookie）

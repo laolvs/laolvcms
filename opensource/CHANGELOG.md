@@ -8,6 +8,29 @@
 
 ---
 
+## 未发布 — 内核架构 C1–C4 落地 + 统计下载统计插件入库（2026-12-31）
+
+**装的人能感觉到的事**：跨站伪造 Host、任意 Origin 预检反射、登录页开放重定向、中文跳转 500 全部堵住；
+同一请求不再重复解析会话、SQLite 语句准备缓存扩到四个服务、登录热路径不再被同步 bcrypt 子进程卡住。
+
+- **C1 统一入口防务**：`shared/edge-guard.js` 作为唯一实现，分发到四服务 `lib/edge-guard.js`；
+  各服务原 `origin-check / client-ip / rate-gate / page-cache` 降为薄 adapter 只注入本站策略。
+  修 accountd OPTIONS 任意 Origin 反射与无条件信任转发头、stat2 缺 Host 白名单与统一限流、
+  stat2 `/login?back=` 开放重定向、bbssrv 中文 `Location` 500；内部容器名加入白名单避免配色同步误拦。
+- **C2 统一 SQLite seam**：`shared/sqlite-seam.js` 统一 `tuneWrite / tuneRead / wrapPrepare`，
+  有界 LRU `StatementSync` 缓存覆盖四服务主连接与写连接，close/migrate 时自动清空。
+- **C3 会话 locality**：`blogsrv/lib/session.js` 用 `REQ_CTX.memo('session')` 收口同请求会话解析与滑动续期；
+  `req-ctx.js` 补 `clearMemo`。
+- **C4 认证异步 interface**：accountd 登录热路径 bcrypt 校验改 `execFile` 异步；blogsrv 同步/异步认证
+  共用判据与注册/改密 validate+commit。
+- **统计下载统计插件入库**：生产 12-19 上线的 `lib/downloads.js`（Cloudflare 边缘日志同步安装包下载量）
+  合并回仓库，含表迁移、面板、菜单按站点开通、英文词条与闸门测试；生产与仓库恢复逐字节一致。
+- 回归：edge-guard 39 项、sqlite-seam 13 项、session 7 项、local-auth 12 项、accountd edge 7 项、
+  pass-async 8 项、device-auth 30 项、stat2 19 文件 198 项、bbssrv 13 文件全过；
+  生产四服务代码哈希与仓库 0 差异。
+
+---
+
 ## 未发布 — 统计系统：AI / 搜索来路与伪装流量二次校正（2026-12-24）
 
 **装的人能感觉到的事**：后台「直接访问」不再被匿名 Chrome 抓取灌水；微信、AI App 和正常离开的

@@ -4,6 +4,7 @@ const { DatabaseSync } = require('node:sqlite');
 const fs = require('fs');
 const path = require('path');
 const T = require('./time');
+const S = require('./sqlite-seam');
 
 const VISIT_COLS = [
   'ts', 'vid', 'session_id', 'site_id', 'event',
@@ -205,24 +206,55 @@ CREATE TABLE IF NOT EXISTS ip_rules (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   site_id TEXT NOT NULL, cidr TEXT NOT NULL, note TEXT, created_at INTEGER NOT NULL
 );
+
+-- 下载统计插件（lib/downloads.js）：按小时存 Cloudflare 边缘日志里的安装包下载
+-- 主键保证同一天重复同步是「覆盖」而不是累加（断点续传 206 与 200 分开存）
+CREATE TABLE IF NOT EXISTS plugin_downloads_hourly (
+  site_id TEXT NOT NULL,
+  day TEXT NOT NULL,
+  hour TEXT NOT NULL,
+  host TEXT NOT NULL,
+  path TEXT NOT NULL,
+  status INTEGER NOT NULL,
+  count INTEGER NOT NULL DEFAULT 0,
+  bytes INTEGER NOT NULL DEFAULT 0,
+  product TEXT NOT NULL DEFAULT '',
+  platform TEXT NOT NULL DEFAULT '',
+  version TEXT NOT NULL DEFAULT '',
+  file TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (site_id, hour, host, path, status)
+);
+CREATE INDEX IF NOT EXISTS idx_pdl_day ON plugin_downloads_hourly(site_id, day);
+CREATE TABLE IF NOT EXISTS plugin_downloads_config (
+  site_id TEXT PRIMARY KEY,
+  config TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plugin_downloads_sync (
+  site_id TEXT PRIMARY KEY,
+  last_run_at INTEGER NOT NULL DEFAULT 0,
+  last_ok_at INTEGER NOT NULL DEFAULT 0,
+  last_day TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT '',
+  message TEXT NOT NULL DEFAULT '',
+  rows INTEGER NOT NULL DEFAULT 0,
+  backfill_ok INTEGER NOT NULL DEFAULT 0
+);
 `;
 
 function openDb(file, opt) {
   const readOnly = !!(opt && opt.readOnly);
   if (!readOnly && file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
   const db = readOnly ? new DatabaseSync(file, { readOnly: true }) : new DatabaseSync(file);
-  if (!readOnly) {
-    db.exec('PRAGMA journal_mode = WAL');
-    db.exec('PRAGMA synchronous = NORMAL');
+  if (readOnly) {
+    S.tuneRead(db, { cacheSize: -4096, mmapMb: 0 });
+  } else {
+    S.tuneWrite(db, { foreignKeys: false });
   }
   db.exec('PRAGMA foreign_keys = OFF');
   try { db.exec('PRAGMA trusted_schema = OFF'); } catch (e) {  }
-  try { db.exec('PRAGMA temp_store = MEMORY'); } catch (e) {  }
-  if (readOnly) {
-    try { db.exec('PRAGMA cache_size = -4096'); } catch (e) {  }
-    db.exec('PRAGMA query_only = ON');
-    return db;
-  }
+  S.wrapPrepare(db, { max: Number(process.env.STAT_STMT_MAX) || 600 });
+  if (readOnly) return db;
   db.exec(MAIN_DDL);
   migrateColumns(db, 'sites', [
     ['base_url', "TEXT NOT NULL DEFAULT ''"],
@@ -306,6 +338,7 @@ function openDb(file, opt) {
     ['ip', "TEXT NOT NULL DEFAULT ''"],
     ['ua', "TEXT NOT NULL DEFAULT ''"],
   ]);
+  if (db.__stmtCache) db.__stmtCache.clear();
   return db;
 }
 

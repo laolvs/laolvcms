@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 
 const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 };
 
@@ -54,7 +54,7 @@ async function verifyPasswordAsync(pw, stored, algo) {
     return { ok: await verifyScryptAsync(pw, stored), needUpgrade: false };
   }
   if (/^\$2[aby]\$/.test(String(stored))) {
-    const r = verifyBcryptWithPhp(pw, stored);
+    const r = await verifyBcryptWithPhpAsync(pw, stored);
     if (r === 'ok') return { ok: true, needUpgrade: true };
     if (r === 'bad') return { ok: false, needUpgrade: false };
     return { ok: false, needUpgrade: false, reason: 'bcrypt_unavailable' };
@@ -104,13 +104,35 @@ function phpBin() {
   return phpBinCache;
 }
 
+const BCRYPT_CODE = '$h=getenv("BC_H");$p=stream_get_contents(STDIN);'
+  + 'echo (is_string($h)&&$h!==""&&password_verify($p,$h))?"ok":"bad";';
+
+// P1-1 / C4：登录热路径一律走异步 execFile，不阻塞事件循环。
+function verifyBcryptWithPhpAsync(pw, stored) {
+  const bin = phpBin();
+  if (!bin) return Promise.resolve('unavailable');
+  return new Promise(resolve => {
+    let done = false;
+    const finish = v => { if (!done) { done = true; resolve(v); } };
+    const child = execFile(bin, ['-d', 'display_errors=0', '-r', BCRYPT_CODE], {
+      env: { ...process.env, BC_H: String(stored) },
+      timeout: 8000,
+      encoding: 'utf8',
+    }, (err, stdout) => {
+      if (err) return finish('unavailable');
+      finish(String(stdout || '').trim() === 'ok' ? 'ok' : 'bad');
+    });
+    try { child.stdin.end(String(pw)); }
+    catch (e) { try { child.kill(); } catch (e2) { } finish('unavailable'); }
+  });
+}
+
+// 仅 CLI 工具（tools/_mk-bcrypt.js）兼容用；server.js 登录链不调用本函数。
 function verifyBcryptWithPhp(pw, stored) {
   const bin = phpBin();
   if (!bin) return 'unavailable';
-  const code = '$h=getenv("BC_H");$p=stream_get_contents(STDIN);'
-    + 'echo (is_string($h)&&$h!==""&&password_verify($p,$h))?"ok":"bad";';
   try {
-    const out = execFileSync(bin, ['-d', 'display_errors=0', '-r', code], {
+    const out = execFileSync(bin, ['-d', 'display_errors=0', '-r', BCRYPT_CODE], {
       input: String(pw),
       env: { ...process.env, BC_H: String(stored) },
       timeout: 8000,
@@ -152,4 +174,4 @@ function checkStrength(pw) {
   return null;
 }
 
-module.exports = { hashPassword, verifyPassword, hashPasswordAsync, verifyPasswordAsync, checkStrength, phpBin, PHP_AVAILABLE: () => !!phpBin() };
+module.exports = { hashPassword, verifyPassword, hashPasswordAsync, verifyPasswordAsync, verifyBcryptWithPhpAsync, checkStrength, phpBin, PHP_AVAILABLE: () => !!phpBin() };

@@ -198,6 +198,7 @@ function send(res, code, body, type, extra) {
     'referrer-policy': 'strict-origin-when-cross-origin',
     ...SEC_HEADERS,
   }, extra || {});
+  if (h.location) h.location = require('./lib/edge-guard').asciiLoc(h.location);
   if (BASE && h.location && /^\/(?!bbs\/)/.test(String(h.location))) {
     h.location = BASE + h.location;
   }
