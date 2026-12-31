@@ -19,7 +19,9 @@ bad() { row "$1" "FAIL $2"; fail=1; }
 
 [ -f "$PKG/compose.yml" ] || { bad 前置 "包里没有 compose.yml: $PKG"; exit 2; }
 [ -f "$PKG/.env" ]       || { bad 前置 "包没 init 过（没有 .env）"; exit 2; }
-[ -f "$ASSETS/laolv-channel-stat-1.1.0.tgz" ] || { bad 前置 "资产里没有 stat 频道包"; exit 2; }
+VER="${VER:-$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ASSETS/manifest.json" 2>/dev/null | head -1)}"
+[ -n "${VER:-}" ] || { bad 前置 "资产里没有 manifest.json，无法确定版本"; exit 2; }
+[ -f "$ASSETS/laolv-channel-stat-$VER.tgz" ] || { bad 前置 "资产里没有 stat 频道包 ($VER)"; exit 2; }
 
 say_avail() { awk '/MemAvailable/{printf "%d", $2/1024}' /proc/meminfo; }
 a=$(say_avail)
@@ -32,7 +34,7 @@ fi
 #    主机没 node 时 laolvctl 会进容器跑，而容器只挂载了包目录，
 #    指到包外的路径它看不见（第一版就栽在这，结果它跑去 GitHub 下了旧包）。
 mkdir -p "$PKG/.chtest"
-cp "$ASSETS/laolv-channel-stat-1.1.0.tgz" "$PKG/.chtest/" || { bad 前置 "复制频道包失败"; exit 2; }
+cp "$ASSETS/laolv-channel-stat-$VER.tgz" "$PKG/.chtest/" || { bad 前置 "复制频道包失败"; exit 2; }
 export CHANNELS_BASE="$PKG/.chtest"
 row "频道源" "ok ($CHANNELS_BASE)"
 out=$(cd "$PKG" && ./laolvctl channel add stat 2>&1)

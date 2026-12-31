@@ -48,9 +48,16 @@ if [ -z "${ASSETS:-}" ] || [ ! -d "$ASSETS" ]; then
   say "FAIL：资产目录不存在（ASSETS=${ASSETS:-空}）—— 这项不算通过，是这一轮根本没跑"
   exit 2
 fi
+VER="${VER:-$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ASSETS/manifest.json" 2>/dev/null | head -1)}"
+if [ -z "${VER:-}" ]; then
+  say "FAIL：资产目录没有 manifest.json，无法确定版本（跳过不算通过）"
+  exit 2
+fi
+say "版本：${VER}"
+
 for k in blog forum stat corp; do
-  if [ ! -f "$ASSETS/laolv-$k-1.1.0.tgz" ]; then
-    say "FAIL：缺资产 laolv-$k-1.1.0.tgz"
+  if [ ! -f "$ASSETS/laolv-$k-$VER.tgz" ]; then
+    say "FAIL：缺资产 laolv-$k-$VER.tgz"
     exit 2
   fi
 done
@@ -65,7 +72,7 @@ for k in blog forum stat corp; do
 
   rm -rf "$BASE/$k"
   mkdir -p "$BASE/$k"
-  if ! tar xzf "$ASSETS/laolv-$k-1.1.0.tgz" -C "$BASE/$k" --strip-components=1 2>$TMP.tar; then
+  if ! tar xzf "$ASSETS/laolv-$k-$VER.tgz" -C "$BASE/$k" --strip-components=1 2>$TMP.tar; then
     add "$k" "结论" "FAIL"
     add "$k" "原因" "解包失败：$(tail -1 $TMP.tar)"
     continue

@@ -8,10 +8,13 @@
 
 ---
 
-## 未发布 — 内核架构 C1–C4 落地 + 统计下载统计插件入库（2026-12-31）
+## 1.3.0 — 内核架构统一 + 反垃圾 / 统计下载 / AI 来路校正（2026-12-31）
 
 **装的人能感觉到的事**：跨站伪造 Host、任意 Origin 预检反射、登录页开放重定向、中文跳转 500 全部堵住；
-同一请求不再重复解析会话、SQLite 语句准备缓存扩到四个服务、登录热路径不再被同步 bcrypt 子进程卡住。
+同一请求不再重复解析会话、SQLite 语句准备缓存扩到四个服务、登录热路径不再被同步 bcrypt 子进程卡住；
+博客新增垃圾内容拦截与定时巡查，统计新增下载统计插件与更准的 AI / 搜索来路，论坛恢复 AI 定时排期。
+
+### 内核 C1–C4：速度与安全
 
 - **C1 统一入口防务**：`shared/edge-guard.js` 作为唯一实现，分发到四服务 `lib/edge-guard.js`；
   各服务原 `origin-check / client-ip / rate-gate / page-cache` 降为薄 adapter 只注入本站策略。
@@ -23,51 +26,26 @@
   `req-ctx.js` 补 `clearMemo`。
 - **C4 认证异步 interface**：accountd 登录热路径 bcrypt 校验改 `execFile` 异步；blogsrv 同步/异步认证
   共用判据与注册/改密 validate+commit。
+
+**优化效果实测（同一份代码、受控本地基准；线上容器内串行验证，未做压测）**：
+
+| 项 | 对照 | 优化后 | 证据 |
+|---|---|---|---|
+| C2 SQLite 语句准备 | 2000 次 `prepare+get` 18.78ms | **5.14ms（3.65x）** | 命中 1950 / 未命中 50，命中率 97.5% |
+| C3 会话解析 | 同请求 34 处调用 582.56ms / 34 次 accountd 往返 | **15.46ms / 1 次往返（37.7x）** | 模拟 12ms 往返，`REQ_CTX.memo('session')` |
+| C4 认证事件循环 | 8 次 scrypt 同步 501.20ms，期间 0 次打点 | **171.96ms（2.91x）**，期间 19 次打点、最大间隔 16.78ms | 2ms 定时器打点，8 次校验判据全 `ok` |
+| C1 防务开销 | — | **4.7µs / 次** | 10000 次 6 项判据组合 47.04ms，纯 CPU 零 I/O |
+| 线上博客首页 | — | **10ms → 3ms** | 容器内直连，`X-Page-Cache: HIT`，37,530B，弱 ETag 条件请求 304 / 0B |
+| 线上安全判据 | — | 四服务伪造 Host **421**；accountd OPTIONS 任意 Origin 不反射、apex 带凭据正常；stat2 `back` 落站内；bbssrv `/login` 302 地址 ASCII 编码 | 容器内串行 14 例，无异常日志 |
+
+回归：edge-guard 39 项、sqlite-seam 13 项、session 7 项、local-auth 12 项、accountd edge 7 项、
+pass-async 8 项、device-auth 30 项、stat2 19 文件 198 项、bbssrv 13 文件全过；
+生产四服务代码哈希与仓库 0 差异。
+
 - **统计下载统计插件入库**：生产 12-19 上线的 `lib/downloads.js`（Cloudflare 边缘日志同步安装包下载量）
   合并回仓库，含表迁移、面板、菜单按站点开通、英文词条与闸门测试；生产与仓库恢复逐字节一致。
-- 回归：edge-guard 39 项、sqlite-seam 13 项、session 7 项、local-auth 12 项、accountd edge 7 项、
-  pass-async 8 项、device-auth 30 项、stat2 19 文件 198 项、bbssrv 13 文件全过；
-  生产四服务代码哈希与仓库 0 差异。
 
----
-
-## 未发布 — 统计系统：AI / 搜索来路与伪装流量二次校正（2026-12-24）
-
-**装的人能感觉到的事**：后台「直接访问」不再被匿名 Chrome 抓取灌水；微信、AI App 和正常离开的
-真人访客也不会再因为「没有点击埋点」被误判成机器人。
-
-- 伪装流量判据按站点实际埋点能力区分：有 heat/ev 时小簇零点击/事件才命中；只有 depth 时
-  改用离开率，离开率 >5% 直接放过。大簇允许 ≤1% 交互身份，且只标零交互身份。
-- 新增 `Reflectionbot` 为 AI 训练爬虫；`Sogou web spider` 官方短 UA 不再判伪造。
-- 全站回填：新标 40,749 条明细、删 40,569 个假会话；恢复旧误标 9,816 条明细 / 9,645 个会话。
-  另有 819 条缺完整备份，暂保留原标记。
-- 修复高量簇超过 SQLite 参数上限导致整批回滚：`mark-masked.js` 改为分批读写。
-- 回归测试 19 个文件 / 197 条断言全过。
-
----
-
-## 未发布 — 论坛：恢复 AI 定时更新排期（2026-12-21）
-
-**装的人能感觉到的事**：论坛的「定时更新」重新排期，以后每天早/午/晚照常自动发短帖；
-不会再把插件覆盖后只剩 cron 空跑。
-
-- 根因：1.2.0 升级用主线版覆盖了 `lib/ai-content.js`，论坛短帖所需的
-  `planBbs / bbsPublish / generateBbs / gatesBbs`、人设与题目池一并消失。
-  cron 还在跑，但每周一排期报 `AI.planBbs is not a function`，此后每 15 分钟
-  只打印「没有到点的选题」——**空跑不报错，看日志像正常**。
-- 修复：把论坛短帖流水线完整收进仓库（`blogsrv/lib/ai-content.js`、
-  `devtools/blogsrv/ai-bbs.js`、`devtools/blogsrv/ai-cron.sh` 的 `bbs` 分支），
-  生产与仓库同源；保留 1.2.0 的 `sqlite-pragma.tuneWrite` 写入调优。
-- 线上恢复：doctor 全通过；补排 13 条（12-22～12-27），逐条试跑闸门通过、不发布。
-- 已知正常跳过：`bikeng` 主笔「老张」同名不同人（改成手动或未排），
-  站务公告只手动发——这两类不是故障。
-
----
-
-## 未发布 — 博客：垃圾内容拦截插件 + 定时巡查（2026-12-19）
-
-**装的人能感觉到的事**：多租户博客再有人批量发赌博/引流垃圾文，保存那一步就被拦下来；
-已经发出去的，定时巡查扫到就删、整站垃圾直接停站。
+### 博客：垃圾内容拦截插件 + 定时巡查（12-19）
 
 - 插件系统新增**写入前钩子** `plugins.check('content.beforeSave', data, ctx)`：
   插件除展示位外可在内容写入前把关；`lib/admin-db.js` 的
@@ -83,23 +61,39 @@
   共 4,591 篇全部清除并停站，正常内容 307 篇零误删。
 - 自测：`devtools/blogsrv/test-spam-guard.js` 33 条断言（规则/插件/422 接口/巡查）。
 
----
+### 论坛：恢复 AI 定时更新排期（12-21）
 
-## 未发布 — 统计系统：把没分出去的 AI / 机器拉取分出去（2026-12-18）
+- 根因：1.2.0 升级用主线版覆盖了 `lib/ai-content.js`，论坛短帖所需的
+  `planBbs / bbsPublish / generateBbs / gatesBbs`、人设与题目池一并消失。
+  cron 还在跑，但每周一排期报 `AI.planBbs is not a function`，此后每 15 分钟
+  只打印「没有到点的选题」——**空跑不报错，看日志像正常**。
+- 修复：把论坛短帖流水线完整收进仓库（`blogsrv/lib/ai-content.js`、
+  `devtools/blogsrv/ai-bbs.js`、`devtools/blogsrv/ai-cron.sh` 的 `bbs` 分支），
+  生产与仓库同源；保留 1.2.0 的 `sqlite-pragma.tuneWrite` 写入调优。
+- 线上恢复：doctor 全通过；补排 13 条（12-22～12-27），逐条试跑闸门通过、不发布。
+- 已知正常跳过：`bikeng` 主笔「老张」同名不同人（改成手动或未排），
+  站务公告只手动发——这两类不是故障。
 
-**装的人能感觉到的事**：统计里「直接访问」和 UV 不再被匿名渲染抓取灌水。
+### 统计：AI / 机器拉取与伪装流量两轮校正（12-18 / 12-24）
 
 - 来源判定：UA 关键字改**大小写不敏感**（`meta-externalagent/1.1` 曾落 direct 768 条）；
-  新增 `Lightpanda` / `CorepinBot` / `ShapBot`（自报家门短 UA 不判伪造）与 9 条通用爬虫；
+  新增 `Lightpanda` / `CorepinBot` / `ShapBot` / `Reflectionbot`（自报家门短 UA 不判伪造）
+  与 9 条通用爬虫；`Sogou web spider` 官方短 UA 不再判伪造；
   `Electron/` 桌面客户端、AI App 内置 WebView（`AppName/doubao` 等，归 AI 引荐）不误判。
-- 伪装流量第二类判据（`lib/mask.js`）：伪装普通 Chrome 的渲染抓取 ——
-  按「站点 × UA」分簇，`fresh-identity`（pv≥50、uv/pv≥0.85、click/ev≤5%）与
-  `burst`（pv≥150、uniq≤0.05、零交互、≤2h），命中走 `bot_masked` 通道。
+- 伪装流量判据按站点实际埋点能力区分：有 heat/ev 时小簇零点击/事件才命中；只有 depth 时
+  改用离开率，离开率 >5% 直接放过。大簇允许 ≤1% 交互身份，且只标零交互身份。
 - 修复每日清理 OOM 静默挂掉（12-04 起）：`mask.scan` / `reagg` 改流式读取 + 只扫非机器行；
   工具补 `busy_timeout=30000`；`reagg` 保留已标 `bot_masked`（撤销只走 `--unmark`）。
+  修复高量簇超过 SQLite 参数上限导致整批回滚：`mark-masked.js` 改为分批读写。
 - 蜘蛛面板增加「伪装流量」KPI；`ai-audit.js` 增 `bot_masked` 分类与告警行。
-- 2026-12-18 全站回填：59,496 条明细改 `bot_masked`、删 59,255 个假会话；
-  51puer 12 月 direct 19,357 → 2,801 PV，sessions 由 3,000+/天 回落到 ~150/天。
+- 全站回填：12-18 改 59,496 条明细、删 59,255 个假会话（51puer 12 月 direct 19,357 → 2,801 PV）；
+  12-24 新标 40,749 条、删 40,569 个假会话，恢复旧误标 9,816 条 / 9,645 个会话，
+  来源明细修正 34,459 条；另有 819 条缺完整备份暂保留原标记。
+
+### 升级
+
+无数据结构变化，覆盖代码重启即可；首次启动自动完成 WAL、索引与缓存初始化。
+若 `.env` 未设 `CHANNEL_ADMIN_KEY`，升级前补上（≥32 位）或临时设 `LAOLV_ALLOW_INSECURE=1`。
 
 ---
 
